@@ -1031,6 +1031,17 @@ td.td-actions {
   padding: 20px 24px;
 }
 
+.modal-card-wide {
+  max-width: 600px;
+}
+
+.modal .field-label {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.4;
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
@@ -1045,16 +1056,31 @@ td.td-actions {
   font-weight: 700;
 }
 
+.modal-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.modal-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .modal-footer {
   display: flex;
   justify-content: flex-end;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 20px;
-}
-
-.modal-version {
-  margin-right: auto;
+  margin-top: 16px;
 }
 
 .form-stack {

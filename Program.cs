@@ -502,7 +502,13 @@ app.Lifetime.ApplicationStarted.Register(() =>
     }
 });
 
-app.Run();
+using var tray = new TrayIconHost();
+if (Environment.GetEnvironmentVariable("NO_BROWSER") != "1")
+{
+    tray.Start(localUrl, cfgService.DataDir, app.Lifetime);
+}
+
+await app.RunAsync();
 
 record BuildLoadRequest(string? SourcePath, string? MainSkillName, string? SecondarySkillName, int EnemyLevel, string? League);
 record RecalcBuildRequest(string? MainSkillName, string? SecondarySkillName, int EnemyLevel, string? League);
