@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PoB2 Upgrade Finder</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226r3" />
+  <link rel="icon" href="favicon.ico?v=20261226r3" sizes="any" />
+  <link rel="stylesheet" href="styles.css?v=20261226r3" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="favicon.svg" alt="" width="22" height="22" class="brand-icon" />
+      <h1>PoB2 Upgrade Finder</h1>
+    </div>
+    <div class="topbar-actions">
+      <span id="statusIndicator" class="status-dot-wrap">
+        <span id="statusDot" class="status-dot" aria-hidden="true"></span>
+        <span id="statusText"><span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span>: verificando…</span>
+      </span>
+      <button id="updateBannerBtn" type="button" class="btn btn-update hidden"></button>
+      <button id="settingsBtn" type="button" class="btn btn-ghost">Configurações</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <section id="buildSection" class="panel">
+      <div id="buildEmpty" class="empty-state">
+        Carregando build local do <span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span>…
+      </div>
+
+      <div id="buildSummary" class="hidden">
+        <div class="build-top">
+          <div>
+            <div class="char-title" id="charTitle">—</div>
+            <div class="char-sub" id="charSub">—</div>
+          </div>
+          <span class="small text-muted" id="buildSourceMeta"></span>
+        </div>
+        <div class="stats-strip" id="baselineStats"></div>
+        <details class="advanced-toggle calc-details" id="calcDetails">
+          <summary>Detalhes do cálculo de dano (<span class="tip" data-tip="Path of Building 2">PoB2</span>)</summary>
+          <div class="advanced-body" id="calcBreakdownBody"></div>
+        </details>
+      </div>
+
+      <details class="advanced-toggle">
+        <summary>Trocar build / ajustar cálculo</summary>
+        <div class="advanced-body">
+          <div class="inline-controls">
+            <label class="field">
+              <span class="field-label">Build salva local</span>
+              <select id="buildSourceSelect" class="input source-select"></select>
+            </label>
+            <button id="loadLocalBtn" type="button" class="btn btn-secondary">Carregar build</button>
+            <button id="openXmlBtn" type="button" class="btn btn-ghost">Colar / enviar XML</button>
+          </div>
+
+          <div id="skillControlsWrap" class="inline-controls hidden">
+            <label class="field">
+              <span class="field-label">Skill principal</span>
+              <select id="mainSkillSelect" class="input"></select>
+            </label>
+            <label class="field">
+              <span class="field-label">Skill secundária</span>
+              <select id="secSkillSelect" class="input"></select>
+            </label>
+            <label class="field">
+              <span class="field-label">Nível do inimigo</span>
+              <input id="enemyLevelInput" type="number" min="1" max="84" class="input input-sm" />
+            </label>
+            <button id="recalcBuildBtn" type="button" class="btn btn-secondary">Recalcular</button>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section id="searchSection" class="panel">
+      <div class="panel-header">
+        <h2>Buscar upgrades</h2>
+        <div class="preset-pills" id="presetPills" role="radiogroup" aria-label="Prioridade de busca">
+          <button type="button" data-preset="balanced" class="preset active" aria-pressed="true">Equilibrado</button>
+          <button type="button" data-preset="dps" class="preset" aria-pressed="false">Dano Máximo</button>
+          <button type="button" data-preset="tank" class="preset" aria-pressed="false">Sobrevivência</button>
+          <button type="button" data-preset="resists" class="preset" aria-pressed="false">Capar <span class="tip" data-tip="Resistências Elementais">Res</span></button>
+        </div>
+      </div>
+
+      <div class="controls-grid">
+        <label class="field field-wide">
+          <span class="field-label">Moeda do mercado</span>
+          <select id="currencySelect" class="input">
+            <option value="">Exalted Orb Equivalent (qualquer moeda)</option>
+            <option value="exalted">Exalted Orb</option>
+            <option value="chaos">Chaos Orb</option>
+            <option value="divine">Divine Orb</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label" id="totalBudgetLabel">Orçamento total (<span class="tip" tabindex="0" data-tip="Valor equivalente em Exalted Orb">ex eq.</span>)</span>
+          <input id="totalBudgetInput" type="number" min="0.5" step="0.5" class="input" value="7" />
+        </label>
+        <label class="field">
+          <span class="field-label" id="maxPerSlotLabel">Teto por peça (<span class="tip" tabindex="0" data-tip="Valor equivalente em Exalted Orb">ex eq.</span>)</span>
+          <input id="maxPerSlotInput" type="number" min="0.5" step="0.5" class="input" value="2" />
+        </label>
+        <label class="field">
+          <span class="field-label"><span class="tip" tabindex="0" data-tip="Requisito de Nível Máximo">Req.</span> nível máx.</span>
+          <input id="maxLevelInput" type="number" min="1" max="100" class="input" placeholder="Ex.: 60" />
+        </label>
+      </div>
+
+      <div id="ratesHint" class="rates-hint hidden"></div>
+
+      <details id="customStatsDetails" class="advanced-toggle">
+        <summary id="customStatsSummary">Características obrigatórias</summary>
+        <div class="advanced-body">
+          <div class="stat-presets" id="statPresetsRow"></div>
+
+          <div class="stat-search-wrap">
+            <input
+              id="statSearchInput"
+              type="text"
+              class="input"
+              placeholder="Buscar mod do PoE2 (ex.: projectile skills, spirit, attack speed, crit)…"
+              autocomplete="off"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="statSearchResults"
+            />
+            <div id="statSearchResults" class="stat-dropdown hidden" role="listbox"></div>
+          </div>
+
+          <div id="activeCustomStats" class="custom-stats-list"></div>
+        </div>
+      </details>
+
+      <div id="collapsedCustomChips" class="active-chips hidden"></div>
+
+      <details id="craftingDetails" class="advanced-toggle">
+        <summary id="craftingSummary">Simular craft (sockets, runas, quality)</summary>
+        <div class="advanced-body">
+          <div class="slots-row">
+            <label class="slot-chip">
+              <input id="craftArtificerCheck" type="checkbox" checked />
+              <span><span class="tip" tabindex="0" data-tip="Adiciona sockets naturais faltantes em itens não corrompidos usando Artificer's Orb.">Artificer's Orb</span> (sockets)</span>
+            </label>
+            <label class="slot-chip">
+              <input id="craftRunesCheck" type="checkbox" checked />
+              <span>Runas</span>
+            </label>
+            <label class="slot-chip">
+              <input id="craftSoulCoresCheck" type="checkbox" checked />
+              <span>Soul Cores</span>
+            </label>
+            <label class="slot-chip">
+              <input id="craftQualityCheck" type="checkbox" checked />
+              <span><span class="tip" tabindex="0" data-tip="Eleva quality até 20% com Whetstone, Armourer's Scrap ou Arcanist's Etcher (apenas itens não corrompidos).">Quality 20%</span></span>
+            </label>
+            <label class="slot-chip">
+              <input id="craftVaalCheck" type="checkbox" />
+              <span><span class="tip" tabindex="0" data-tip="RNG: tenta adicionar +1 socket além do limite natural com Vaal Orb. O custo exibido é de 1 tentativa; pode falhar ou corromper o item.">Vaal Orb (+1 socket, RNG)</span></span>
+            </label>
+          </div>
+          <div id="craftPricesHint" class="rates-hint hidden"></div>
+        </div>
+      </details>
+
+      <details class="advanced-toggle">
+        <summary id="advancedFiltersSummary">Filtros avançados</summary>
+        <div class="advanced-body">
+          <div class="controls-grid-sm">
+            <label class="field">
+              <span class="field-label">Liga</span>
+              <input id="leagueInput" type="text" class="input" value="Conquerors of Wraeclast" />
+            </label>
+            <label class="field">
+              <span class="field-label">Tipo de anúncio</span>
+              <select id="statusSelect" class="input">
+                <option value="securable">Compra imediata (Instant Buyout)</option>
+                <option value="available">Disponível (Instant + Online)</option>
+                <option value="onlineleague">Online na liga</option>
+              </select>
+            </label>
+          </div>
+          <div>
+            <div class="slots-label">Slots para analisar</div>
+            <div class="slots-row" id="slotCheckboxes"></div>
+          </div>
+        </div>
+      </details>
+
+      <div class="respec-row">
+        <label class="respec-toggle">
+          <input id="allowAttrRespecCheck" type="checkbox" />
+          <span>Disposto a <span class="tip" tabindex="0" data-tip="Quando desmarcado, evita recomendar itens que quebrem seus requisitos atuais de Str/Dex/Int e valoriza itens que ajudam a fechar déficits. Quando marcado, ignora requisitos de atributos no ranking e nos combos assumindo ajuste de pontos na árvore.">respec de atributos</span></span>
+        </label>
+      </div>
+
+      <div class="search-actions">
+        <button id="searchBtn" type="button" class="btn btn-primary btn-lg">Buscar upgrades</button>
+        <button id="optimizeCacheBtn" type="button" class="btn btn-secondary">Recalcular no cache</button>
+        <span id="searchSpinner" class="spinner hidden" aria-hidden="true"></span>
+        <span id="searchStatus" class="status-text" role="status" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <div id="warningsBox" class="warnings hidden" role="alert"></div>
+
+    <section id="combosSection" class="section-flat hidden">
+      <div class="panel-header">
+        <h2>Melhores combos no orçamento</h2>
+        <span id="comboCurrencyBadge" class="small text-muted"></span>
+      </div>
+      <div id="combosGrid" class="combos-grid"></div>
+    </section>
+
+    <section id="slotsSection" class="panel hidden">
+      <div class="panel-header panel-header-tabs">
+        <h2>Ranking por slot</h2>
+        <div class="slot-tabs" id="slotTabs" role="tablist" aria-label="Slots avaliados"></div>
+      </div>
+      <div id="slotTableContainer"></div>
+    </section>
+  </main>
+
+  <div id="xmlModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="xmlModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="xmlModalTitle">Importar build (<span class="tip" tabindex="0" data-tip="Arquivo de build exportado pelo Path of Building 2">XML</span>)</h3>
+        <button type="button" class="btn-icon" data-close="xmlModal" aria-label="Fechar">✕</button>
+      </div>
+      <input id="xmlFileInput" type="file" accept=".xml" class="input mb-sm" />
+      <textarea id="xmlTextarea" rows="10" class="input" placeholder="Cole aqui o conteúdo do arquivo .xml exportado do Path of Building 2…"></textarea>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="xmlModal">Cancelar</button>
+        <button id="submitXmlBtn" type="button" class="btn btn-primary">Carregar build</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="settingsModalTitle">Configurações</h3>
+        <button type="button" class="btn-icon" data-close="settingsModal" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="form-stack">
+        <label class="field">
+          <span class="field-label">Pasta de instalação do <span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span> (onde fica <code>lua51.dll</code>)</span>
+          <input id="cfgPoBDir" type="text" class="input" />
+        </label>
+        <label class="field">
+          <span class="field-label">Pasta de builds do <span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span> (Documentos)</span>
+          <input id="cfgPoBDocs" type="text" class="input" />
+        </label>
+        <label class="field">
+          <span class="field-label">Cache das buscas no Trade (minutos)</span>
+          <input id="cfgCacheMin" type="number" min="1" max="240" class="input" />
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <span id="appVersionMeta" class="small text-muted modal-version"></span>
+        <button id="checkUpdateBtn" type="button" class="btn btn-ghost">Verificar atualização</button>
+        <button id="clearCacheBtn" type="button" class="btn btn-ghost">Limpar cache</button>
+        <button type="button" class="btn btn-ghost" data-close="settingsModal">Fechar</button>
+        <button id="saveSettingsBtn" type="button" class="btn btn-primary">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="floatingTip" class="floating-tip" role="tooltip"></div>
+  <div id="attrPopover" class="attr-popover hidden" role="tooltip"></div>
+  <script src="app.js?v=20261226r3"></script>
+</body>
+</html>
