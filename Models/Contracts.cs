@@ -191,6 +191,15 @@ public class EvaluatedCandidate : TradeCandidate
     public double Life { get; set; }
     public double LifeDiff { get; set; }
     public double LifePct { get; set; }
+    public double Armour { get; set; }
+    public double ArmourDiff { get; set; }
+    public double ArmourPct { get; set; }
+    public double Evasion { get; set; }
+    public double EvasionDiff { get; set; }
+    public double EvasionPct { get; set; }
+    public double EnergyShield { get; set; }
+    public double EsDiff { get; set; }
+    public double EsPct { get; set; }
     public double FireResDiff { get; set; }
     public double ColdResDiff { get; set; }
     public double LightResDiff { get; set; }
@@ -322,6 +331,7 @@ public class SearchAndEvaluateRequest
     public double TotalBudget { get; set; } = 7;
     public string Status { get; set; } = "securable";
     public string Preset { get; set; } = "balanced";
+    public string DefenseFocus { get; set; } = "";
     public List<string> Slots { get; set; } = ["Weapon 1", "Weapon 2", "Weapon 1 Swap", "Weapon 2 Swap", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt"];
     public List<CustomStatFilter> CustomStats { get; set; } = [];
     public bool ForceRefresh { get; set; } = false;
@@ -336,6 +346,7 @@ public class SearchAndEvaluateResponse
     public string BudgetCurrencyId { get; set; } = "";
     public string BudgetCurrencyLabel { get; set; } = "ex eq.";
     public bool RatesLive { get; set; }
+    public string DefenseFocus { get; set; } = "";
     public List<SlotEvaluationResult> Slots { get; set; } = [];
     public List<ComboResult> Combos { get; set; } = [];
     public DateTimeOffset EvaluatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -351,6 +362,8 @@ public class VerifyListingRequest
     public string TypeLine { get; set; } = "";
     public string Rarity { get; set; } = "";
     public int Ilvl { get; set; } = 0;
+    public int Quality { get; set; } = 0;
+    public int Sockets { get; set; } = 0;
     public bool Corrupted { get; set; } = false;
     public string Category { get; set; } = "";
     public string Trader { get; set; } = "";

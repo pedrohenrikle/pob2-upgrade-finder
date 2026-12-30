@@ -175,6 +175,7 @@ public sealed class PoBHeadlessService : IDisposable
         double maxSlotBudgetEx,
         string preset,
         bool allowAttrRespec,
+        string defenseFocus,
         CraftingMarketResponse craftingMarket,
         Dictionary<string, double> ratesInEx)
         => RunOnLuaThread(() =>
@@ -210,6 +211,7 @@ public sealed class PoBHeadlessService : IDisposable
                         maxSlotBudgetEx,
                         preset,
                         allowAttrRespec,
+                        defenseFocus,
                         currencyPricesEx = craftingMarket.CurrencyPricesEx,
                         augments = craftingMarket.Augments.Select(a => new
                         {
@@ -242,6 +244,9 @@ public sealed class PoBHeadlessService : IDisposable
                         Speed = r.Speed, HitChance = r.HitChance, CritChance = r.CritChance, CritMultiplier = r.CritMultiplier,
                         Ehp = r.Ehp, EhpPct = r.EhpPct,
                         Life = r.Life, LifeDiff = r.LifeDiff, LifePct = r.LifePct,
+                        Armour = r.Armour, ArmourDiff = r.ArmourDiff, ArmourPct = r.ArmourPct,
+                        Evasion = r.Evasion, EvasionDiff = r.EvasionDiff, EvasionPct = r.EvasionPct,
+                        EnergyShield = r.EnergyShield, EsDiff = r.EsDiff, EsPct = r.EsPct,
                         FireResDiff = r.FireResDiff, ColdResDiff = r.ColdResDiff,
                         LightResDiff = r.LightResDiff, TotalEleResDiff = r.TotalEleResDiff,
                         NewFireRes = r.NewFireRes, NewColdRes = r.NewColdRes, NewLightRes = r.NewLightRes,
@@ -343,6 +348,15 @@ public sealed class PoBHeadlessService : IDisposable
         public double Life { get; set; }
         public double LifeDiff { get; set; }
         public double LifePct { get; set; }
+        public double Armour { get; set; }
+        public double ArmourDiff { get; set; }
+        public double ArmourPct { get; set; }
+        public double Evasion { get; set; }
+        public double EvasionDiff { get; set; }
+        public double EvasionPct { get; set; }
+        public double EnergyShield { get; set; }
+        public double EsDiff { get; set; }
+        public double EsPct { get; set; }
         public double FireResDiff { get; set; }
         public double ColdResDiff { get; set; }
         public double LightResDiff { get; set; }

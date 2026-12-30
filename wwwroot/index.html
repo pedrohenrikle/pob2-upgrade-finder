@@ -4,9 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PoB2 Upgrade Finder</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261226r4" />
-  <link rel="icon" href="favicon.ico?v=20261226r4" sizes="any" />
-  <link rel="stylesheet" href="styles.css?v=20261226r4" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20261230r1" />
+  <link rel="icon" href="favicon.ico?v=20261230r1" sizes="any" />
+  <link rel="stylesheet" href="styles.css?v=20261230r1" />
 </head>
 <body>
   <header class="topbar">
@@ -17,10 +17,10 @@
     <div class="topbar-actions">
       <span id="statusIndicator" class="status-dot-wrap">
         <span id="statusDot" class="status-dot" aria-hidden="true"></span>
-        <span id="statusText"><span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span>: verificando…</span>
+        <span id="statusText"><span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span>: verificandoâ€¦</span>
       </span>
       <button id="updateBannerBtn" type="button" class="btn btn-update hidden"></button>
-      <button id="settingsBtn" type="button" class="btn btn-ghost">Configurações</button>
+      <button id="settingsBtn" type="button" class="btn btn-ghost">ConfiguraÃ§Ãµes</button>
     </div>
   </header>
 
@@ -29,26 +29,26 @@
 
     <section id="buildSection" class="panel">
       <div id="buildEmpty" class="empty-state">
-        Carregando build local do <span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span>…
+        Carregando build local do <span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span>â€¦
       </div>
 
       <div id="buildSummary" class="hidden">
         <div class="build-top">
           <div>
-            <div class="char-title" id="charTitle">—</div>
-            <div class="char-sub" id="charSub">—</div>
+            <div class="char-title" id="charTitle">â€”</div>
+            <div class="char-sub" id="charSub">â€”</div>
           </div>
           <span class="small text-muted" id="buildSourceMeta"></span>
         </div>
         <div class="stats-strip" id="baselineStats"></div>
         <details class="advanced-toggle calc-details" id="calcDetails">
-          <summary>Detalhes do cálculo de dano (<span class="tip" data-tip="Path of Building 2">PoB2</span>)</summary>
+          <summary>Detalhes do cÃ¡lculo de dano (<span class="tip" data-tip="Path of Building 2">PoB2</span>)</summary>
           <div class="advanced-body" id="calcBreakdownBody"></div>
         </details>
       </div>
 
       <details class="advanced-toggle">
-        <summary>Trocar build / ajustar cálculo</summary>
+        <summary>Trocar build / ajustar cÃ¡lculo</summary>
         <div class="advanced-body">
           <div class="inline-controls">
             <label class="field">
@@ -65,11 +65,11 @@
               <select id="mainSkillSelect" class="input"></select>
             </label>
             <label class="field">
-              <span class="field-label">Skill secundária</span>
+              <span class="field-label">Skill secundÃ¡ria</span>
               <select id="secSkillSelect" class="input"></select>
             </label>
             <label class="field">
-              <span class="field-label">Nível do inimigo</span>
+              <span class="field-label">NÃ­vel do inimigo</span>
               <input id="enemyLevelInput" type="number" min="1" max="84" class="input input-sm" />
             </label>
             <button id="recalcBuildBtn" type="button" class="btn btn-secondary">Recalcular</button>
@@ -83,9 +83,9 @@
         <h2>Buscar upgrades</h2>
         <div class="preset-pills" id="presetPills" role="radiogroup" aria-label="Prioridade de busca">
           <button type="button" data-preset="balanced" class="preset active" aria-pressed="true">Equilibrado</button>
-          <button type="button" data-preset="dps" class="preset" aria-pressed="false">Dano Máximo</button>
-          <button type="button" data-preset="tank" class="preset" aria-pressed="false">Sobrevivência</button>
-          <button type="button" data-preset="resists" class="preset" aria-pressed="false">Capar <span class="tip" data-tip="Resistências Elementais">Res</span></button>
+          <button type="button" data-preset="dps" class="preset" aria-pressed="false">Dano MÃ¡ximo</button>
+          <button type="button" data-preset="tank" class="preset" aria-pressed="false">SobrevivÃªncia</button>
+          <button type="button" data-preset="resists" class="preset" aria-pressed="false">Capar <span class="tip" data-tip="ResistÃªncias Elementais">Res</span></button>
         </div>
       </div>
 
@@ -100,23 +100,35 @@
           </select>
         </label>
         <label class="field">
-          <span class="field-label" id="totalBudgetLabel">Orçamento total (<span class="tip" tabindex="0" data-tip="Valor equivalente em Exalted Orb">ex eq.</span>)</span>
+          <span class="field-label" id="totalBudgetLabel">OrÃ§amento total (<span class="tip" tabindex="0" data-tip="Valor equivalente em Exalted Orb">ex eq.</span>)</span>
           <input id="totalBudgetInput" type="number" min="0.5" step="0.5" class="input" value="7" />
         </label>
         <label class="field">
-          <span class="field-label" id="maxPerSlotLabel">Teto por peça (<span class="tip" tabindex="0" data-tip="Valor equivalente em Exalted Orb">ex eq.</span>)</span>
+          <span class="field-label" id="maxPerSlotLabel">Teto por peÃ§a (<span class="tip" tabindex="0" data-tip="Valor equivalente em Exalted Orb">ex eq.</span>)</span>
           <input id="maxPerSlotInput" type="number" min="0.5" step="0.5" class="input" value="2" />
         </label>
         <label class="field">
-          <span class="field-label"><span class="tip" tabindex="0" data-tip="Requisito de Nível Máximo">Req.</span> nível máx.</span>
+          <span class="field-label"><span class="tip" tabindex="0" data-tip="Requisito de NÃ­vel MÃ¡ximo">Req.</span> nÃ­vel mÃ¡x.</span>
           <input id="maxLevelInput" type="number" min="1" max="100" class="input" placeholder="Ex.: 60" />
+        </label>
+        <label class="field">
+          <span class="field-label">Foco defensivo</span>
+          <select id="defenseFocusSelect" class="input">
+            <option value="">Qualquer defesa</option>
+            <option value="armour">Armour</option>
+            <option value="evasion">Evasion</option>
+            <option value="es">Energy Shield (ES)</option>
+            <option value="ar_ev">Armour + Evasion</option>
+            <option value="ev_es">Evasion + ES</option>
+            <option value="ar_es">Armour + ES</option>
+          </select>
         </label>
       </div>
 
       <div id="ratesHint" class="rates-hint hidden"></div>
 
       <details id="customStatsDetails" class="advanced-toggle">
-        <summary id="customStatsSummary">Características obrigatórias</summary>
+        <summary id="customStatsSummary">CaracterÃ­sticas obrigatÃ³rias</summary>
         <div class="advanced-body">
           <div class="stat-presets" id="statPresetsRow"></div>
 
@@ -125,7 +137,7 @@
               id="statSearchInput"
               type="text"
               class="input"
-              placeholder="Buscar mod do PoE2 (ex.: projectile skills, spirit, attack speed, crit)…"
+              placeholder="Buscar mod do PoE2 (ex.: projectile skills, spirit, attack speed, crit)â€¦"
               autocomplete="off"
               role="combobox"
               aria-autocomplete="list"
@@ -147,7 +159,7 @@
           <div class="slots-row">
             <label class="slot-chip">
               <input id="craftArtificerCheck" type="checkbox" checked />
-              <span><span class="tip" tabindex="0" data-tip="Adiciona sockets naturais faltantes em itens não corrompidos usando Artificer's Orb.">Artificer's Orb</span> (sockets)</span>
+              <span><span class="tip" tabindex="0" data-tip="Adiciona sockets naturais faltantes em itens nÃ£o corrompidos usando Artificer's Orb.">Artificer's Orb</span> (sockets)</span>
             </label>
             <label class="slot-chip">
               <input id="craftRunesCheck" type="checkbox" checked />
@@ -159,11 +171,11 @@
             </label>
             <label class="slot-chip">
               <input id="craftQualityCheck" type="checkbox" checked />
-              <span><span class="tip" tabindex="0" data-tip="Eleva quality até 20% com Whetstone, Armourer's Scrap ou Arcanist's Etcher (apenas itens não corrompidos).">Quality 20%</span></span>
+              <span><span class="tip" tabindex="0" data-tip="Eleva quality atÃ© 20% com Whetstone, Armourer's Scrap ou Arcanist's Etcher (apenas itens nÃ£o corrompidos).">Quality 20%</span></span>
             </label>
             <label class="slot-chip">
               <input id="craftVaalCheck" type="checkbox" />
-              <span><span class="tip" tabindex="0" data-tip="RNG: tenta adicionar +1 socket além do limite natural com Vaal Orb. O custo exibido é de 1 tentativa; pode falhar ou corromper o item.">Vaal Orb (+1 socket, RNG)</span></span>
+              <span><span class="tip" tabindex="0" data-tip="RNG: tenta adicionar +1 socket alÃ©m do limite natural com Vaal Orb. O custo exibido Ã© de 1 tentativa; pode falhar ou corromper o item.">Vaal Orb (+1 socket, RNG)</span></span>
             </label>
           </div>
           <div id="craftPricesHint" class="rates-hint hidden"></div>
@@ -171,7 +183,7 @@
       </details>
 
       <details class="advanced-toggle">
-        <summary id="advancedFiltersSummary">Filtros avançados</summary>
+        <summary id="advancedFiltersSummary">Filtros avanÃ§ados</summary>
         <div class="advanced-body">
           <div class="controls-grid-sm">
             <label class="field">
@@ -179,10 +191,10 @@
               <input id="leagueInput" type="text" class="input" value="Conquerors of Wraeclast" />
             </label>
             <label class="field">
-              <span class="field-label">Tipo de anúncio</span>
+              <span class="field-label">Tipo de anÃºncio</span>
               <select id="statusSelect" class="input">
                 <option value="securable">Compra imediata (Instant Buyout)</option>
-                <option value="available">Disponível (Instant + Online)</option>
+                <option value="available">DisponÃ­vel (Instant + Online)</option>
                 <option value="onlineleague">Online na liga</option>
               </select>
             </label>
@@ -197,7 +209,7 @@
       <div class="respec-row">
         <label class="respec-toggle">
           <input id="allowAttrRespecCheck" type="checkbox" />
-          <span>Disposto a <span class="tip" tabindex="0" data-tip="Quando desmarcado, evita recomendar itens que quebrem seus requisitos atuais de Str/Dex/Int e valoriza itens que ajudam a fechar déficits. Quando marcado, ignora requisitos de atributos no ranking e nos combos assumindo ajuste de pontos na árvore.">respec de atributos</span></span>
+          <span>Disposto a <span class="tip" tabindex="0" data-tip="Quando desmarcado, evita recomendar itens que quebrem seus requisitos atuais de Str/Dex/Int e valoriza itens que ajudam a fechar dÃ©ficits. Quando marcado, ignora requisitos de atributos no ranking e nos combos assumindo ajuste de pontos na Ã¡rvore.">respec de atributos</span></span>
         </label>
       </div>
 
@@ -213,7 +225,7 @@
 
     <section id="combosSection" class="section-flat hidden">
       <div class="panel-header">
-        <h2>Melhores combos no orçamento</h2>
+        <h2>Melhores combos no orÃ§amento</h2>
         <span id="comboCurrencyBadge" class="small text-muted"></span>
       </div>
       <div id="combosGrid" class="combos-grid"></div>
@@ -232,10 +244,10 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="xmlModalTitle">Importar build (<span class="tip" tabindex="0" data-tip="Arquivo de build exportado pelo Path of Building 2">XML</span>)</h3>
-        <button type="button" class="btn-icon" data-close="xmlModal" aria-label="Fechar">✕</button>
+        <button type="button" class="btn-icon" data-close="xmlModal" aria-label="Fechar">âœ•</button>
       </div>
       <input id="xmlFileInput" type="file" accept=".xml" class="input mb-sm" />
-      <textarea id="xmlTextarea" rows="10" class="input" placeholder="Cole aqui o conteúdo do arquivo .xml exportado do Path of Building 2…"></textarea>
+      <textarea id="xmlTextarea" rows="10" class="input" placeholder="Cole aqui o conteÃºdo do arquivo .xml exportado do Path of Building 2â€¦"></textarea>
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close="xmlModal">Cancelar</button>
         <button id="submitXmlBtn" type="button" class="btn btn-primary">Carregar build</button>
@@ -246,13 +258,13 @@
   <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
-        <h3 id="settingsModalTitle">Configurações</h3>
-        <button type="button" class="btn-icon" data-close="settingsModal" aria-label="Fechar">✕</button>
+        <h3 id="settingsModalTitle">ConfiguraÃ§Ãµes</h3>
+        <button type="button" class="btn-icon" data-close="settingsModal" aria-label="Fechar">âœ•</button>
       </div>
 
       <div class="form-stack">
         <label class="field">
-          <span class="field-label">Pasta de instalação do <span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span> (onde fica <code>lua51.dll</code>)</span>
+          <span class="field-label">Pasta de instalaÃ§Ã£o do <span class="tip" tabindex="0" data-tip="Path of Building 2">PoB2</span> (onde fica <code>lua51.dll</code>)</span>
           <input id="cfgPoBDir" type="text" class="input" />
         </label>
         <label class="field">
@@ -268,7 +280,7 @@
       <div class="modal-meta-row">
         <span id="appVersionMeta" class="small text-muted"></span>
         <div class="modal-meta-actions">
-          <button id="checkUpdateBtn" type="button" class="btn btn-secondary btn-sm">Verificar atualização</button>
+          <button id="checkUpdateBtn" type="button" class="btn btn-secondary btn-sm">Verificar atualizaÃ§Ã£o</button>
           <button id="clearCacheBtn" type="button" class="btn btn-ghost btn-sm">Limpar cache</button>
         </div>
       </div>
@@ -282,6 +294,6 @@
 
   <div id="floatingTip" class="floating-tip" role="tooltip"></div>
   <div id="attrPopover" class="attr-popover hidden" role="tooltip"></div>
-  <script src="app.js?v=20261226r4"></script>
+  <script src="app.js?v=20261230r1"></script>
 </body>
 </html>

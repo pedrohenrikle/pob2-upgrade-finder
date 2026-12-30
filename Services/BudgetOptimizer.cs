@@ -28,14 +28,37 @@ public static class BudgetOptimizer
         return Math.Round(score, 2);
     }
 
-    public static double ScoreCandidate(EvaluatedCandidate c, string slot, string preset, string categoryLabel = "", bool allowAttrRespec = false)
+    public static double DefenseFocusBonus(EvaluatedCandidate c, string preset, string defenseFocus)
+    {
+        if (string.IsNullOrEmpty(defenseFocus)) return 0;
+        static double Sig(double pctVal, double diffVal) =>
+            Math.Abs(pctVal) > 1e-6 ? Math.Clamp(pctVal, -80, 120) : Math.Clamp(diffVal / 8.0, -40, 80);
+
+        var w = preset == "tank" ? 0.85 : (preset == "dps" ? 0.20 : 0.55);
+        return defenseFocus switch
+        {
+            "armour" => Sig(c.ArmourPct, c.ArmourDiff) * w,
+            "evasion" => Sig(c.EvasionPct, c.EvasionDiff) * w,
+            "es" => Sig(c.EsPct, c.EsDiff) * w,
+            "ar_ev" => ((Sig(c.ArmourPct, c.ArmourDiff) + Sig(c.EvasionPct, c.EvasionDiff)) * 0.5) * w,
+            "ev_es" => ((Sig(c.EvasionPct, c.EvasionDiff) + Sig(c.EsPct, c.EsDiff)) * 0.5) * w,
+            "ar_es" => ((Sig(c.ArmourPct, c.ArmourDiff) + Sig(c.EsPct, c.EsDiff)) * 0.5) * w,
+            _ => 0
+        };
+    }
+
+    public static double ScoreCandidate(EvaluatedCandidate c, string slot, string preset, string categoryLabel = "", bool allowAttrRespec = false, string defenseFocus = "")
     {
         var (wDps, wSec, wEhp, wLife, wRes) = GetWeights(slot, preset, categoryLabel);
+        if (defenseFocus == "es" && preset != "dps")
+            wLife *= 0.35;
+
         var coreScore = c.MainDpsPct * wDps
             + c.SecDpsPct * wSec
             + c.EhpPct * wEhp
             + c.LifePct * wLife
             + c.TotalEleResDiff * wRes
+            + DefenseFocusBonus(c, preset, defenseFocus)
             + c.UtilityScore;
 
         if (allowAttrRespec)
@@ -75,25 +98,26 @@ public static class BudgetOptimizer
         List<SlotEvaluationResult> slotResults,
         double totalBudgetEx,
         string primaryPreset,
-        bool allowAttrRespec = false)
+        bool allowAttrRespec = false,
+        string defenseFocus = "")
     {
         var combos = new List<(string, List<EvaluatedCandidate>)>();
         if (allowAttrRespec)
         {
-            var mainCombo = Solve(slotResults, totalBudgetEx, primaryPreset, onlyUsable: false, allowAttrRespec: true);
+            var mainCombo = Solve(slotResults, totalBudgetEx, primaryPreset, onlyUsable: false, allowAttrRespec: true, defenseFocus: defenseFocus);
             if (mainCombo.Count > 0)
                 combos.Add(($"Melhor Combo ({PresetLabel(primaryPreset)})", mainCombo));
 
             if (primaryPreset != "dps")
             {
-                var dpsCombo = Solve(slotResults, totalBudgetEx, "dps", onlyUsable: false, allowAttrRespec: true);
+                var dpsCombo = Solve(slotResults, totalBudgetEx, "dps", onlyUsable: false, allowAttrRespec: true, defenseFocus: defenseFocus);
                 if (dpsCombo.Count > 0 && !combos.Any(c => SameSet(c.Item2, dpsCombo)))
                     combos.Add(("Alternativa Dano Máximo", dpsCombo));
             }
 
             if (primaryPreset != "resists")
             {
-                var resCombo = Solve(slotResults, totalBudgetEx, "resists", onlyUsable: false, allowAttrRespec: true);
+                var resCombo = Solve(slotResults, totalBudgetEx, "resists", onlyUsable: false, allowAttrRespec: true, defenseFocus: defenseFocus);
                 if (resCombo.Count > 0 && !combos.Any(c => SameSet(c.Item2, resCombo)))
                     combos.Add(("Alternativa Resistências / EHP", resCombo));
             }
@@ -101,8 +125,8 @@ public static class BudgetOptimizer
             return combos;
         }
 
-        var usableMain = Solve(slotResults, totalBudgetEx, primaryPreset, onlyUsable: true, allowAttrRespec: false);
-        var freeMain = Solve(slotResults, totalBudgetEx, primaryPreset, onlyUsable: false, allowAttrRespec: false);
+        var usableMain = Solve(slotResults, totalBudgetEx, primaryPreset, onlyUsable: true, allowAttrRespec: false, defenseFocus: defenseFocus);
+        var freeMain = Solve(slotResults, totalBudgetEx, primaryPreset, onlyUsable: false, allowAttrRespec: false, defenseFocus: defenseFocus);
 
         if (usableMain.Count > 0)
             combos.Add(($"Melhor Combo ({PresetLabel(primaryPreset)})", usableMain));
@@ -114,16 +138,16 @@ public static class BudgetOptimizer
 
         if (primaryPreset != "dps")
         {
-            var dpsCombo = Solve(slotResults, totalBudgetEx, "dps", onlyUsable: true, allowAttrRespec: false);
-            if (dpsCombo.Count == 0) dpsCombo = Solve(slotResults, totalBudgetEx, "dps", onlyUsable: false, allowAttrRespec: false);
+            var dpsCombo = Solve(slotResults, totalBudgetEx, "dps", onlyUsable: true, allowAttrRespec: false, defenseFocus: defenseFocus);
+            if (dpsCombo.Count == 0) dpsCombo = Solve(slotResults, totalBudgetEx, "dps", onlyUsable: false, allowAttrRespec: false, defenseFocus: defenseFocus);
             if (dpsCombo.Count > 0 && !combos.Any(c => SameSet(c.Item2, dpsCombo)))
                 combos.Add(("Alternativa Dano Máximo", dpsCombo));
         }
 
         if (primaryPreset != "resists")
         {
-            var resCombo = Solve(slotResults, totalBudgetEx, "resists", onlyUsable: true, allowAttrRespec: false);
-            if (resCombo.Count == 0) resCombo = Solve(slotResults, totalBudgetEx, "resists", onlyUsable: false, allowAttrRespec: false);
+            var resCombo = Solve(slotResults, totalBudgetEx, "resists", onlyUsable: true, allowAttrRespec: false, defenseFocus: defenseFocus);
+            if (resCombo.Count == 0) resCombo = Solve(slotResults, totalBudgetEx, "resists", onlyUsable: false, allowAttrRespec: false, defenseFocus: defenseFocus);
             if (resCombo.Count > 0 && !combos.Any(c => SameSet(c.Item2, resCombo)))
                 combos.Add(("Alternativa Resistências / EHP", resCombo));
         }
@@ -131,7 +155,7 @@ public static class BudgetOptimizer
         return combos;
     }
 
-    private static List<EvaluatedCandidate> Solve(List<SlotEvaluationResult> slotResults, double budget, string preset, bool onlyUsable = false, bool allowAttrRespec = false)
+    private static List<EvaluatedCandidate> Solve(List<SlotEvaluationResult> slotResults, double budget, string preset, bool onlyUsable = false, bool allowAttrRespec = false, string defenseFocus = "")
     {
         // Keep a small beam of partial states: (spent, score, usedIds, picked)
         var beam = new List<(double Spent, double Score, HashSet<string> Used, List<EvaluatedCandidate> Picks)>
@@ -143,7 +167,7 @@ public static class BudgetOptimizer
         foreach (var sr in slotResults)
         {
             double RawGain(EvaluatedCandidate i) =>
-                ScoreCandidate(i, sr.Slot, preset, sr.CategoryLabel, allowAttrRespec) - (!allowAttrRespec && i.Usable ? 500 : 0);
+                ScoreCandidate(i, sr.Slot, preset, sr.CategoryLabel, allowAttrRespec, defenseFocus) - (!allowAttrRespec && i.Usable ? 500 : 0);
 
             double EffectiveCost(EvaluatedCandidate i) =>
                 i.TotalCostNormalized > 0 ? i.TotalCostNormalized : i.NormalizedCost;

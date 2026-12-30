@@ -10,7 +10,7 @@ namespace PoB2UpgradeFinder.Services;
 
 public sealed partial class AppUpdateService
 {
-    public const string CurrentVersion = "2026.12.26-r4";
+    public const string CurrentVersion = "2026.12.30-r1";
 
     private readonly AppConfigService _config;
     private readonly HttpClient _http;
@@ -58,7 +58,7 @@ public sealed partial class AppUpdateService
                     CurrentVersion = CurrentVersion,
                     CanSelfUpdate = canSelf,
                     Repo = _repo,
-                    Error = "Repositório de atualização não configurado."
+                    Error = "RepositÃ³rio de atualizaÃ§Ã£o nÃ£o configurado."
                 };
             }
 
@@ -166,22 +166,22 @@ public sealed partial class AppUpdateService
     {
         var check = await CheckForUpdateAsync(force: true, ct);
         if (!check.UpdateAvailable || string.IsNullOrWhiteSpace(check.DownloadUrl))
-            throw new InvalidOperationException(check.Error ?? "Nenhuma atualização disponível.");
+            throw new InvalidOperationException(check.Error ?? "Nenhuma atualizaÃ§Ã£o disponÃ­vel.");
 
         if (!CanSelfUpdate())
-            throw new InvalidOperationException("Atualização automática disponível apenas no executável portátil (PoB2UpgradeFinder.exe).");
+            throw new InvalidOperationException("AtualizaÃ§Ã£o automÃ¡tica disponÃ­vel apenas no executÃ¡vel portÃ¡til (PoB2UpgradeFinder.exe).");
 
         if (!Uri.TryCreate(check.DownloadUrl, UriKind.Absolute, out var uri)
             || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase)
             || (!uri.Host.EndsWith("github.com", StringComparison.OrdinalIgnoreCase)
                 && !uri.Host.EndsWith("githubusercontent.com", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException("URL de download inválida.");
+            throw new InvalidOperationException("URL de download invÃ¡lida.");
         }
 
         var exePath = Environment.ProcessPath!;
         var installDir = Path.GetDirectoryName(exePath)
-            ?? throw new InvalidOperationException("Não foi possível identificar a pasta de instalação.");
+            ?? throw new InvalidOperationException("NÃ£o foi possÃ­vel identificar a pasta de instalaÃ§Ã£o.");
 
         var workDir = Path.Combine(_config.TempDir, $"update_{Guid.NewGuid():N}");
         var zipPath = Path.Combine(workDir, "update.zip");
@@ -212,7 +212,7 @@ public sealed partial class AppUpdateService
                 || !File.Exists(Path.Combine(payloadDir, "wwwroot", "index.html"))
                 || !File.Exists(Path.Combine(payloadDir, "lua", "eval_engine.lua")))
             {
-                throw new InvalidOperationException("O pacote baixado parece incompleto. Atualização abortada.");
+                throw new InvalidOperationException("O pacote baixado parece incompleto. AtualizaÃ§Ã£o abortada.");
             }
 
             var scriptPath = Path.Combine(workDir, "apply_update.ps1");

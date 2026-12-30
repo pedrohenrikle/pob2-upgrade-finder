@@ -303,7 +303,7 @@
           const s = it.value >= 0 ? "+" : "";
           const cls = it.value < 0 ? "neg" : "";
           return `<div class="attr-items-row"><span>${esc(getSlotLabel(it.slot))} <span class="attr-item-sub">(${esc(it.itemName)})</span></span><strong class="${cls}">${s}${Math.round(it.value)}</strong></div>`;
-        }).join("");
+        }).join("") + `<div class="attr-items-note">Impacto real ao remover cada peça (inclui % aumento da árvore).</div>`;
       }
       panel.classList.remove("hidden");
     }
@@ -905,6 +905,30 @@
     return Boolean(m && (m.reqStr > m.str || m.reqDex > m.dex || m.reqInt > m.int));
   }
 
+  function formatDefenseFocusDeltas(it, focus) {
+    if (!focus) return "";
+    const parts = [];
+    const push = (label, diff, pct) => {
+      const d = Math.round(Number(diff || 0));
+      if (d === 0 && Math.abs(Number(pct || 0)) < 0.05) return;
+      const pctTxt = Math.abs(Number(pct || 0)) >= 0.05 ? ` (${fmtPct(pct)})` : "";
+      parts.push(`${label} ${fmtDiff(d)}${pctTxt}`);
+    };
+    if (focus === "armour" || focus === "ar_ev" || focus === "ar_es") push("Arm", it.armourDiff, it.armourPct);
+    if (focus === "evasion" || focus === "ar_ev" || focus === "ev_es") push("Eva", it.evasionDiff, it.evasionPct);
+    if (focus === "es" || focus === "ev_es" || focus === "ar_es") push("ES", it.esDiff, it.esPct);
+    return parts.join(" · ");
+  }
+
+  function formatComboDefenseLine(m, focus) {
+    if (!focus || !m) return "";
+    const parts = [];
+    if (focus === "armour" || focus === "ar_ev" || focus === "ar_es") parts.push(`Arm ${Math.round(m.armour || 0).toLocaleString("pt-BR")}`);
+    if (focus === "evasion" || focus === "ar_ev" || focus === "ev_es") parts.push(`Eva ${Math.round(m.evasion || 0).toLocaleString("pt-BR")}`);
+    if (focus === "es" || focus === "ev_es" || focus === "ar_es") parts.push(`ES ${Math.round(m.energyShield || 0).toLocaleString("pt-BR")}`);
+    return parts.join(" · ");
+  }
+
   function renderCombosAndTabsOnly(res) {
     const combosSec = $("combosSection");
     if (res.combos?.length) {
@@ -933,7 +957,7 @@
               <div class="combo-metric">${esc(state.build?.mainSkillName || "Principal")} ${tip("DPS", mainTip)}: <strong>${fmtDps(state.build?.main?.combinedDPS)} → ${fmtDps(c.main.combinedDPS)}</strong> (${fmtPct(c.mainDpsPct)})</div>
               <div class="combo-metric">${tip("Sec.", secTip)}: <strong>${fmtDps(state.build?.secondary?.combinedDPS)} → ${fmtDps(c.secondary.combinedDPS)}</strong> (${fmtPct(c.secDpsPct)})</div>
               <div class="combo-metric">${tip("EHP", "Vida Efetiva considerando defesas e resistências")}: <strong>${Math.round(c.main.totalEHP).toLocaleString("pt-BR")}</strong> (${fmtPct(c.ehpPct)})</div>
-              <div class="combo-metric">Life: <strong>${Math.round(c.main.life)}</strong> (${fmtDiff(c.lifeDiff)} / ${fmtPct(c.lifePct)})</div>
+              <div class="combo-metric">Life: <strong>${Math.round(c.main.life)}</strong> (${fmtDiff(c.lifeDiff)} / ${fmtPct(c.lifePct)})${res.defenseFocus ? ` · ${esc(formatComboDefenseLine(c.main, res.defenseFocus))}` : ""}</div>
               <div class="combo-metric combo-metric-full">
                 ${tip("Res", "Resistências Elementais")}:
                 <strong class="res-fire">${tip(`${Math.round(c.main.fireResist)}%`, "Resistência a Fogo")}</strong> /
@@ -945,7 +969,8 @@
             <div class="combo-items">
               ${(c.selected || []).map(it => {
                 const avail = it.availabilityStatus === "AVAILABLE" ? `<span class="avail-tag avail-ok">Disponível</span>`
-                  : it.availabilityStatus === "SOLD" ? `<span class="avail-tag avail-sold">Vendido</span>` : "";
+                  : it.availabilityStatus === "SOLD" ? `<span class="avail-tag avail-sold">Vendido</span>`
+                  : it.availabilityStatus === "UNCONFIRMED" ? `<span class="avail-tag avail-warn">Checar busca</span>` : "";
                 const feeTag = it.goldFee > 0 ? ` · <span class="gold-text">${fmtGold(it.goldFee)}</span>` : "";
                 const craftTag = it.craftSummary
                   ? `<div class="small text-muted"><span class="craft-tag">+Craft: ${esc(it.craftSummary)}</span>${it.craftIsRng ? `<span class="craft-rng-tag">Vaal (RNG)</span>` : ""}</div>`
@@ -1052,7 +1077,11 @@
           <tbody>
             ${sr.items.map(it => {
               const avail = it.availabilityStatus === "AVAILABLE" ? `<span class="avail-tag avail-ok">Disponível</span>`
-                : it.availabilityStatus === "SOLD" ? `<span class="avail-tag avail-sold">Vendido</span>` : "";
+                : it.availabilityStatus === "SOLD" ? `<span class="avail-tag avail-sold">Vendido</span>`
+                : it.availabilityStatus === "UNCONFIRMED" ? `<span class="avail-tag avail-warn">Checar busca</span>` : "";
+              const defSubHtml = formatDefenseFocusDeltas(it, state.results?.defenseFocus);
+              const defSub = defSubHtml ? `<div class="price-sub">${defSubHtml}</div>` : "";
+              const sellerMeta = it.trader ? ` · Vendedor: <span class="seller-nick">${esc(it.trader)}</span>` : "";
               const normSub = (it.normalizedCost > 0 && it.priceCurrency && it.budgetCurrencyLabel && it.priceCurrency !== state.results?.budgetCurrencyId)
                 ? `<div class="price-sub">≈ ${fmtNum(it.normalizedCost)} ${esc(it.budgetCurrencyLabel)}</div>` : "";
               const craftCostSub = it.craftCostNormalized > 0
@@ -1089,15 +1118,15 @@
                   <td class="item-cell">
                     <div class="item-title-row">
                       <strong>${esc(it.name)}</strong>
-                      <span class="small text-muted">${esc(it.typeLine)}</span>
                       ${avail}
                     </div>
+                    <div class="item-meta-row">${esc(it.typeLine)}${sellerMeta}</div>
                     ${(reqWarnTag || helpAttrTag || craftTag) ? `<div>${reqWarnTag}${helpAttrTag}${craftTag}</div>` : ""}
                     <div class="mods-line" title="${esc(allMods)}">${(it.mods || []).map(esc).join(" · ")}</div>
                   </td>
                   <td class="nowrap">${esc(it.priceStr)}${normSub}${craftCostSub}${goldSub}</td>
                   <td class="nowrap"><span class="tip" tabindex="0" data-tip="${esc(dpsTip)}">${fmtPct(it.mainDpsPct)}</span>${dpsSub}</td>
-                  <td class="nowrap">${fmtPct(it.ehpPct)}</td>
+                  <td class="nowrap">${fmtPct(it.ehpPct)}${defSub}</td>
                   <td class="nowrap">${fmtDiff(it.lifeDiff)} <span class="small text-muted">(${fmtPct(it.lifePct)})</span></td>
                   <td class="nowrap">${fmtDiff(it.fireResDiff)} / ${fmtDiff(it.coldResDiff)} / ${fmtDiff(it.lightResDiff)}</td>
                   <td class="td-actions">
@@ -1168,6 +1197,8 @@
           typeLine: it.typeLine,
           rarity: it.rarity || "",
           ilvl: Number(it.ilvl) || 0,
+          quality: Number(it.quality) || 0,
+          sockets: Number(it.sockets) || 0,
           corrupted: Boolean(it.corrupted),
           category: sr?.tradeCategory || getSlotTradeCategory(slot),
           trader: it.trader,
@@ -1208,6 +1239,18 @@
             : `${it.name}: disponível (${resp.totalMatches} matches).`);
         } else {
           showToast(`${it.name}: disponível.`);
+        }
+      } else if (resp.status === "UNCONFIRMED") {
+        if (openInTab && resp.directUrl) {
+          if (win && !win.closed) {
+            try { win.opener = null; } catch {}
+            win.location.href = resp.directUrl;
+          } else {
+            window.open(resp.directUrl, "_blank", "noopener");
+          }
+          showToast(`Muitos anúncios parecidos (${resp.totalMatches}) — abrindo busca filtrada para localizar ${it.trader || it.name}.`, 6000);
+        } else {
+          showToast(`${it.name}: muitos anúncios parecidos (${resp.totalMatches}) — clique em "Trade ↗" para conferir na busca filtrada.`, 5000);
         }
       } else if (resp.status === "SOLD") {
         if (win && !win.closed) win.close();
@@ -1272,6 +1315,7 @@
           totalBudget: Number($("totalBudgetInput").value) || 7,
           status: $("statusSelect").value,
           preset: state.preset,
+          defenseFocus: $("defenseFocusSelect")?.value || "",
           slots,
           customStats: state.customStats,
           forceRefresh: false,

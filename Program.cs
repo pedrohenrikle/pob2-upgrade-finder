@@ -262,6 +262,7 @@ app.MapPost("/api/search-evaluate", async (
         var league = string.IsNullOrWhiteSpace(req.League) ? pob.CurrentBuild.League : req.League;
         var maxLv = req.MaxLevelReq > 0 ? req.MaxLevelReq : pob.CurrentBuild.Level;
         var priceCurrency = (req.PriceCurrency ?? "").Trim();
+        var defenseFocus = TradeApiService.NormalizeDefenseFocus(req.DefenseFocus);
         var budgetLabel = MarketCurrencyService.GetShortLabel(priceCurrency);
         var totalBudget = req.TotalBudget > 0 ? req.TotalBudget : 7;
         var maxPerSlot = req.MaxPricePerSlot > 0 ? req.MaxPricePerSlot : Math.Max(1, totalBudget);
@@ -321,7 +322,7 @@ app.MapPost("/api/search-evaluate", async (
             {
                 var res = await trade.SearchSlotAsync(
                     spec.Category, spec.SlotKeyForCustom, archetype, league, maxLv,
-                    priceCurrency, maxPerSlot, req.Status, spec.Custom,
+                    priceCurrency, maxPerSlot, req.Status, defenseFocus, spec.Custom,
                     req.ForceRefresh, req.OnlyCache, ct);
                 fetchedByKey[searchKey] = res;
             }
@@ -339,7 +340,7 @@ app.MapPost("/api/search-evaluate", async (
 
             var evaluated = await pob.EvaluateSlotAsync(
                 item.Slot, item.CategoryLabel, fetched.Items,
-                craftOpts, maxSlotBudgetEx, req.Preset, req.AllowAttrRespec,
+                craftOpts, maxSlotBudgetEx, req.Preset, req.AllowAttrRespec, defenseFocus,
                 craftMarket, rates);
             foreach (var e in evaluated)
             {
@@ -350,7 +351,7 @@ app.MapPost("/api/search-evaluate", async (
                 e.TotalCostNormalized = Math.Max(0, e.NormalizedCost) + e.CraftCostNormalized;
                 e.UtilityScore = BudgetOptimizer.ComputeUtilityScore(e, item.Slot);
                 e.BudgetCurrencyLabel = budgetLabel;
-                e.Score = BudgetOptimizer.ScoreCandidate(e, item.Slot, req.Preset, item.CategoryLabel, req.AllowAttrRespec);
+                e.Score = BudgetOptimizer.ScoreCandidate(e, item.Slot, req.Preset, item.CategoryLabel, req.AllowAttrRespec, defenseFocus);
             }
 
             evaluated = evaluated.OrderByDescending(e => e.Score).ToList();
@@ -367,7 +368,7 @@ app.MapPost("/api/search-evaluate", async (
             });
         }
 
-        var comboSpecs = BudgetOptimizer.BuildBudgetCombos(slotResults, totalBudget, req.Preset, req.AllowAttrRespec);
+        var comboSpecs = BudgetOptimizer.BuildBudgetCombos(slotResults, totalBudget, req.Preset, req.AllowAttrRespec, defenseFocus);
         var combos = await pob.SimulateCombosAsync(comboSpecs);
         foreach (var combo in combos)
         {
@@ -390,6 +391,7 @@ app.MapPost("/api/search-evaluate", async (
             BudgetCurrencyId = priceCurrency,
             BudgetCurrencyLabel = budgetLabel,
             RatesLive = currencyData.RatesLive,
+            DefenseFocus = defenseFocus,
             Slots = slotResults,
             Combos = combos,
             Warnings = warnings

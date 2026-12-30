@@ -38,6 +38,7 @@ public partial class TradeApiService
         string priceCurrency,
         double maxPrice,
         string status,
+        string defenseFocus,
         List<CustomStatFilter>? customStats,
         bool forceRefresh,
         bool onlyCache,
@@ -46,10 +47,11 @@ public partial class TradeApiService
         var category = string.IsNullOrWhiteSpace(tradeCategory) ? GetCategoryForTradeKey(slotKeyForCustomFilter) : tradeCategory;
         var applicable = FilterCustomStatsForSlot(customStats, slotKeyForCustomFilter);
         var curKey = string.IsNullOrWhiteSpace(priceCurrency) ? "ex_eq" : priceCurrency.Trim().ToLowerInvariant();
+        var defKey = NormalizeDefenseFocus(defenseFocus);
         var customKey = applicable.Count == 0
             ? ""
             : "|" + string.Join(",", applicable.Select(s => $"{s.Id}:{s.Min}:{s.Max}"));
-        var cacheKey = ComputeCacheKey($"v3|{league}|{category}|{archetype}|{maxLevelReq}|{curKey}|{maxPrice}|{status}{customKey}");
+        var cacheKey = ComputeCacheKey($"v4|{league}|{category}|{archetype}|{maxLevelReq}|{curKey}|{maxPrice}|{status}|{defKey}{customKey}");
         var cacheFile = Path.Combine(_config.CacheDir, $"{cacheKey}.json");
 
         if (!forceRefresh && File.Exists(cacheFile))
@@ -68,7 +70,7 @@ public partial class TradeApiService
 
         var leagueEnc = Uri.EscapeDataString(league);
         var searchUrl = $"https://www.pathofexile.com/api/trade2/search/poe2/{leagueEnc}";
-        var bodies = BuildQueries(category, archetype, maxLevelReq, priceCurrency, maxPrice, status, applicable);
+        var bodies = BuildQueries(category, archetype, maxLevelReq, priceCurrency, maxPrice, status, defKey, applicable);
 
         var queryId = "";
         var total = 0;
@@ -140,7 +142,7 @@ public partial class TradeApiService
 
         var payloads = new List<string>();
 
-        // 1. Precision exact-item query (baseType + unique name + rarity + ilvl + corrupted + exact price + seller)
+        // 1. Precision exact-item query (WITHOUT account — GGG now rejects trade_filters.filters.account for unauthenticated Trade2 searches)
         var rarityLower = (req.Rarity ?? "").Trim().ToLowerInvariant();
         string? rarityFilter = rarityLower is "normal" or "magic" or "rare" or "unique" ? rarityLower : null;
         string? uniqueName = (rarityFilter == "unique" && !string.IsNullOrWhiteSpace(req.ItemName) &&
@@ -156,23 +158,32 @@ public partial class TradeApiService
                 ? new { max = maxPrice }
                 : new { option = cur, max = maxPrice });
 
+        object fallbackPriceFilter = string.IsNullOrEmpty(cur)
+            ? new { max = maxPrice }
+            : new { option = cur, max = maxPrice };
+
         var typeFilters = new Dictionary<string, object>();
         if (rarityFilter != null) typeFilters["rarity"] = new { option = rarityFilter };
         if (req.Ilvl > 0) typeFilters["ilvl"] = new { min = req.Ilvl, max = req.Ilvl };
 
-        var accountFilter = string.IsNullOrWhiteSpace(req.Trader) ? null : new { input = req.Trader };
+        var catLower = (req.Category ?? "").Trim().ToLowerInvariant();
+        var supportsQuality = req.Quality > 0 || (!catLower.StartsWith("jewel") && catLower != "flask.charm");
+        var supportsSockets = req.Sockets > 0 || catLower.StartsWith("weapon.") || (catLower.StartsWith("armour.") && catLower != "armour.quiver");
+
+        var miscFilters = new Dictionary<string, object>
+        {
+            ["corrupted"] = new { option = req.Corrupted ? "true" : "false" }
+        };
+        if (supportsQuality)
+            miscFilters["quality"] = new { min = req.Quality, max = req.Quality };
+
         var exactFilters = new Dictionary<string, object>
         {
-            ["misc_filters"] = new { filters = new { corrupted = new { option = req.Corrupted ? "true" : "false" } } },
-            ["trade_filters"] = new
-            {
-                filters = new
-                {
-                    account = accountFilter,
-                    price = exactPriceFilter
-                }
-            }
+            ["misc_filters"] = new { filters = miscFilters },
+            ["trade_filters"] = new { filters = new { price = exactPriceFilter } }
         };
+        if (supportsSockets)
+            exactFilters["equipment_filters"] = new { filters = new { rune_sockets = new { min = req.Sockets, max = req.Sockets } } };
         if (typeFilters.Count > 0)
             exactFilters["type_filters"] = new { filters = typeFilters };
 
@@ -188,11 +199,27 @@ public partial class TradeApiService
             sort = new { price = "asc" }
         }, IgnoreNullJsonOpts));
 
-        // 2. Fallback simpler query in case Trade2 rejects unusual baseType/rarity combo
-        object fallbackPriceFilter = string.IsNullOrEmpty(cur)
-            ? new { max = maxPrice }
-            : new { option = cur, max = maxPrice };
+        // 2. Medium fallback (type + unique name + rarity + ilvl + exact price)
+        var mediumFilters = new Dictionary<string, object>
+        {
+            ["trade_filters"] = new { filters = new { price = exactPriceFilter } }
+        };
+        if (typeFilters.Count > 0)
+            mediumFilters["type_filters"] = new { filters = typeFilters };
 
+        payloads.Add(JsonSerializer.Serialize(new
+        {
+            query = new
+            {
+                status = new { option = statusOpt },
+                name = uniqueName,
+                type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                filters = mediumFilters
+            },
+            sort = new { price = "asc" }
+        }, IgnoreNullJsonOpts));
+
+        // 3. Broad fallback (type + max price)
         payloads.Add(JsonSerializer.Serialize(new
         {
             query = new
@@ -201,14 +228,7 @@ public partial class TradeApiService
                 type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
                 filters = new
                 {
-                    trade_filters = new
-                    {
-                        filters = new
-                        {
-                            account = accountFilter,
-                            price = fallbackPriceFilter
-                        }
-                    }
+                    trade_filters = new { filters = new { price = fallbackPriceFilter } }
                 }
             },
             sort = new { price = "asc" }
@@ -234,15 +254,38 @@ public partial class TradeApiService
                         if (r.GetString() == req.ListingId) found = true;
                     }
                 }
+                var searchLink = !string.IsNullOrEmpty(qid)
+                    ? $"https://www.pathofexile.com/trade2/search/poe2/{leagueEnc}/{qid}"
+                    : null;
+                if (found)
+                {
+                    return new VerifyListingResponse
+                    {
+                        ListingId = req.ListingId,
+                        Status = "AVAILABLE",
+                        TotalMatches = total,
+                        ResultCount = resultCount,
+                        DirectUrl = searchLink
+                    };
+                }
+                if (total > resultCount && resultCount > 0 && searchLink != null)
+                {
+                    return new VerifyListingResponse
+                    {
+                        ListingId = req.ListingId,
+                        Status = "UNCONFIRMED",
+                        TotalMatches = total,
+                        ResultCount = resultCount,
+                        DirectUrl = searchLink
+                    };
+                }
                 return new VerifyListingResponse
                 {
                     ListingId = req.ListingId,
-                    Status = found ? "AVAILABLE" : "SOLD",
+                    Status = "SOLD",
                     TotalMatches = total,
                     ResultCount = resultCount,
-                    DirectUrl = (found && !string.IsNullOrEmpty(qid))
-                        ? $"https://www.pathofexile.com/trade2/search/poe2/{leagueEnc}/{qid}"
-                        : null
+                    DirectUrl = null
                 };
             }
             catch (Exception ex) when (ex.Message.Contains("HTTP 400") && i < payloads.Count - 1)
@@ -322,11 +365,22 @@ public partial class TradeApiService
         return matched;
     }
 
+    public static string NormalizeDefenseFocus(string? focus)
+    {
+        var f = (focus ?? "").Trim().ToLowerInvariant();
+        return f is "armour" or "evasion" or "es" or "ar_ev" or "ev_es" or "ar_es" ? f : "";
+    }
+
+    private static bool IsArmourDefenseCategory(string category) =>
+        category is "armour.helmet" or "armour.chest" or "armour.gloves" or "armour.boots"
+            or "armour.shield" or "armour.buckler" or "armour.targe" or "armour.towershield"
+            or "armour.crestshield" or "armour.focus";
+
     private static bool IsMartialWeaponCategory(string category) =>
         category.StartsWith("weapon.", StringComparison.OrdinalIgnoreCase) &&
         category is not ("weapon.wand" or "weapon.staff" or "weapon.sceptre");
 
-    private static List<string> BuildQueries(string category, string archetype, int maxLevelReq, string priceCurrency, double maxPrice, string status, List<CustomStatFilter> customStats)
+    private static List<string> BuildQueries(string category, string archetype, int maxLevelReq, string priceCurrency, double maxPrice, string status, string defenseFocus, List<CustomStatFilter> customStats)
     {
         var cur = (priceCurrency ?? "").Trim();
         object priceFilter = string.IsNullOrEmpty(cur)
@@ -340,6 +394,33 @@ public partial class TradeApiService
             misc_filters = new { filters = new { identified = new { option = "true" } } },
             trade_filters = new { filters = new { price = priceFilter } }
         };
+
+        var defKey = NormalizeDefenseFocus(defenseFocus);
+        var useDefFocus = defKey != "" && IsArmourDefenseCategory(category);
+        object? defBaseFilters = null;
+        object? defSort = null;
+        var focusIncludesEs = defKey is "es" or "ev_es" or "ar_es";
+        if (useDefFocus)
+        {
+            var equipFilters = new Dictionary<string, object>();
+            if (defKey is "armour" or "ar_ev" or "ar_es") equipFilters["ar"] = new { min = 1 };
+            if (defKey is "evasion" or "ar_ev" or "ev_es") equipFilters["ev"] = new { min = 1 };
+            if (defKey is "es" or "ev_es" or "ar_es") equipFilters["es"] = new { min = 1 };
+            defBaseFilters = new
+            {
+                type_filters = new { filters = new { category = new { option = category } } },
+                req_filters = new { filters = new { lvl = new { max = maxLevelReq } } },
+                misc_filters = new { filters = new { identified = new { option = "true" } } },
+                equipment_filters = new { filters = equipFilters },
+                trade_filters = new { filters = new { price = priceFilter } }
+            };
+            defSort = defKey switch
+            {
+                "armour" => new { ar = "desc" },
+                "evasion" or "ar_ev" => new { ev = "desc" },
+                _ => new { es = "desc" }
+            };
+        }
 
         string Wrap(object filters, object[]? stats, object sort) => JsonSerializer.Serialize(new
         {
@@ -367,6 +448,20 @@ public partial class TradeApiService
                 ? (object)new { dps = "desc" }
                 : new Dictionary<string, string> { [$"stat.{capped[0].Id}"] = "desc" };
 
+            if (useDefFocus && defBaseFilters != null && defSort != null)
+            {
+                if (capped.Count == 1)
+                {
+                    var withRes = new List<object>(customFilters)
+                    {
+                        new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 15 } }
+                    };
+                    list.Add(Wrap(defBaseFilters, [new { type = "and", filters = withRes }], primarySort));
+                }
+                list.Add(Wrap(defBaseFilters, [new { type = "and", filters = customFilters }], defSort));
+                list.Add(Wrap(defBaseFilters, [new { type = "and", filters = customFilters }], new { price = "asc" }));
+            }
+
             if (capped.Count == 1 && !category.StartsWith("weapon.", StringComparison.OrdinalIgnoreCase) && category != "armour.quiver")
             {
                 var withRes = new List<object>(customFilters)
@@ -378,6 +473,62 @@ public partial class TradeApiService
 
             list.Add(Wrap(baseFilters, [new { type = "and", filters = customFilters }], primarySort));
             list.Add(Wrap(baseFilters, [new { type = "and", filters = customFilters }], new { price = "asc" }));
+            return list;
+        }
+
+        // Defense-focused armour/shield/focus searches
+        if (useDefFocus && defBaseFilters != null && defSort != null)
+        {
+            if (category == "armour.boots")
+            {
+                list.Add(Wrap(defBaseFilters, [new { type = "and", filters = new object[] {
+                    new { id = "pseudo.pseudo_increased_movement_speed", value = new { min = 15 } },
+                    new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 20 } }
+                }}], defSort));
+                list.Add(Wrap(defBaseFilters, [new { type = "and", filters = new object[] {
+                    new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 20 } }
+                }}], defSort));
+                list.Add(Wrap(defBaseFilters, null, defSort));
+                list.Add(Wrap(baseFilters, null, new { price = "asc" }));
+                return list;
+            }
+            if (category == "armour.focus")
+            {
+                if (focusIncludesEs)
+                {
+                    list.Add(Wrap(defBaseFilters, [new { type = "and", filters = new object[] {
+                        new { id = "explicit.stat_2974417149", value = new { min = 25 } },
+                        new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 20 } }
+                    }}], defSort));
+                }
+                list.Add(Wrap(defBaseFilters, [new { type = "and", filters = new object[] {
+                    new { id = "explicit.stat_2974417149", value = new { min = 20 } }
+                }}], defSort));
+                list.Add(Wrap(defBaseFilters, null, defSort));
+                list.Add(Wrap(baseFilters, [new { type = "and", filters = new object[] {
+                    new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 20 } }
+                }}], new Dictionary<string, string> { ["stat.pseudo.pseudo_total_elemental_resistance"] = "desc" }));
+                list.Add(Wrap(baseFilters, null, new { price = "asc" }));
+                return list;
+            }
+            if (focusIncludesEs)
+            {
+                list.Add(Wrap(defBaseFilters, [new { type = "and", filters = new object[] {
+                    new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 20 } }
+                }}], defSort));
+                list.Add(Wrap(defBaseFilters, null, defSort));
+                list.Add(Wrap(baseFilters, null, new { price = "asc" }));
+                return list;
+            }
+            list.Add(Wrap(defBaseFilters, [new { type = "and", filters = new object[] {
+                new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 20 } },
+                new { id = "pseudo.pseudo_total_life", value = new { min = 30 } }
+            }}], defSort));
+            list.Add(Wrap(defBaseFilters, [new { type = "and", filters = new object[] {
+                new { id = "pseudo.pseudo_total_elemental_resistance", value = new { min = 20 } }
+            }}], defSort));
+            list.Add(Wrap(defBaseFilters, null, defSort));
+            list.Add(Wrap(baseFilters, null, new { price = "asc" }));
             return list;
         }
 
@@ -619,17 +770,30 @@ public partial class TradeApiService
             socketCount = sEl.GetArrayLength();
             lines.Add($"Sockets: {string.Join(" ", Enumerable.Repeat("S", socketCount))}");
         }
+        int? reqStr = null, reqDex = null, reqInt = null;
         if (item.TryGetProperty("requirements", out var reqs) && reqs.ValueKind == JsonValueKind.Array)
         {
             foreach (var r in reqs.EnumerateArray())
             {
                 var rn = r.TryGetProperty("name", out var rnp) ? StripBrackets(rnp.GetString()) : "";
-                if (rn == "Level" && r.TryGetProperty("values", out var rv) && rv.GetArrayLength() > 0 && int.TryParse(rv[0][0].GetString(), out var lv))
-                {
-                    lvlReq = lv;
-                    lines.Add($"LevelReq: {lv}");
-                }
+                if (!r.TryGetProperty("values", out var rv) || rv.ValueKind != JsonValueKind.Array || rv.GetArrayLength() == 0)
+                    continue;
+                if (!int.TryParse(rv[0][0].GetString(), out var val) || val <= 0)
+                    continue;
+                if (string.Equals(rn, "Level", StringComparison.OrdinalIgnoreCase)) lvlReq = val;
+                else if (rn.Equals("Str", StringComparison.OrdinalIgnoreCase) || rn.Equals("Strength", StringComparison.OrdinalIgnoreCase)) reqStr = val;
+                else if (rn.Equals("Dex", StringComparison.OrdinalIgnoreCase) || rn.Equals("Dexterity", StringComparison.OrdinalIgnoreCase)) reqDex = val;
+                else if (rn.Equals("Int", StringComparison.OrdinalIgnoreCase) || rn.Equals("Intelligence", StringComparison.OrdinalIgnoreCase)) reqInt = val;
             }
+        }
+        if (lvlReq.HasValue)
+        {
+            var reqParts = new List<string> { $"Level {lvlReq.Value}" };
+            if (reqStr.HasValue) reqParts.Add($"{reqStr.Value} Str");
+            if (reqDex.HasValue) reqParts.Add($"{reqDex.Value} Dex");
+            if (reqInt.HasValue) reqParts.Add($"{reqInt.Value} Int");
+            lines.Add($"Requires: {string.Join(", ", reqParts)}");
+            lines.Add($"LevelReq: {lvlReq.Value}");
         }
 
         List<string> ReadMods(string propName)
@@ -645,6 +809,7 @@ public partial class TradeApiService
         var implicitMods = ReadMods("implicitMods");
         var fracturedMods = ReadMods("fracturedMods");
         var explicitMods = ReadMods("explicitMods");
+        var mutatedMods = ReadMods("mutatedMods");
         var desecratedMods = ReadMods("desecratedMods");
         var craftedMods = ReadMods("craftedMods");
 
@@ -655,6 +820,7 @@ public partial class TradeApiService
         foreach (var m in implicitMods) { lines.Add(m); summaryMods.Add($"[I] {m}"); }
         foreach (var m in fracturedMods) { lines.Add($"{{fractured}}{m}"); summaryMods.Add(m); }
         foreach (var m in explicitMods) { lines.Add(m); summaryMods.Add(m); }
+        foreach (var m in mutatedMods) { lines.Add(m); summaryMods.Add(m); }
         foreach (var m in desecratedMods) { lines.Add($"{{desecrated}}{m}"); summaryMods.Add(m); }
         foreach (var m in craftedMods) { lines.Add($"{{crafted}}{m}"); summaryMods.Add(m); }
         var corrupted = item.TryGetProperty("corrupted", out var corEl) && corEl.ValueKind == JsonValueKind.True;

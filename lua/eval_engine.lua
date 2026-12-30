@@ -505,8 +505,8 @@ local function captureSnapshot(skillList)
 
 	-- Compute exact per-item attribute contributions using PoB2's calculator on the active weapon set
 	local attrSlots = STATE.mainSkillWs == 2
-		and { "Weapon 1 Swap", "Weapon 2 Swap", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt" }
-		or { "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt" }
+		and { "Weapon 1 Swap", "Weapon 2 Swap", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Ring 3", "Belt" }
+		or { "Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Ring 3", "Belt" }
 	for _, js in ipairs(jewelSlots) do
 		table.insert(attrSlots, js)
 	end
@@ -694,16 +694,37 @@ local function craftWeights(slotName, preset, categoryLabel)
 	return 0.5, 0.2, 1.2, 0.8, 0.9
 end
 
-local function scoreCraftMetrics(mDpsPct, sDpsPct, ehpPct, lifePct, resDiff, attrDefDelta, usable, slotName, preset, categoryLabel, allowAttrRespec)
+local function defenseFocusBonus(m, preset, defenseFocus)
+	if not defenseFocus or defenseFocus == "" or not m then return 0 end
+	local function sig(pctVal, diffVal)
+		if pctVal and pctVal ~= 0 then
+			return math.max(-80, math.min(120, pctVal))
+		end
+		return math.max(-40, math.min(80, (diffVal or 0) / 8.0))
+	end
+	local w = (preset == "tank") and 0.85 or ((preset == "dps") and 0.20 or 0.55)
+	if defenseFocus == "armour" then return sig(m.armourPct, m.armourDiff) * w end
+	if defenseFocus == "evasion" then return sig(m.evasionPct, m.evasionDiff) * w end
+	if defenseFocus == "es" then return sig(m.esPct, m.esDiff) * w end
+	if defenseFocus == "ar_ev" then return ((sig(m.armourPct, m.armourDiff) + sig(m.evasionPct, m.evasionDiff)) * 0.5) * w end
+	if defenseFocus == "ev_es" then return ((sig(m.evasionPct, m.evasionDiff) + sig(m.esPct, m.esDiff)) * 0.5) * w end
+	if defenseFocus == "ar_es" then return ((sig(m.armourPct, m.armourDiff) + sig(m.esPct, m.esDiff)) * 0.5) * w end
+	return 0
+end
+
+local function scoreCraftMetrics(m, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus)
 	local wDps, wSec, wEhp, wLife, wRes = craftWeights(slotName, preset, categoryLabel)
-	local core = mDpsPct * wDps + sDpsPct * wSec + ehpPct * wEhp + lifePct * wLife + resDiff * wRes
+	if defenseFocus == "es" and preset ~= "dps" then
+		wLife = wLife * 0.35
+	end
+	local core = m.mainDpsPct * wDps + m.secDpsPct * wSec + m.ehpPct * wEhp + m.lifePct * wLife + m.totalEleResDiff * wRes + defenseFocusBonus(m, preset, defenseFocus)
 	if allowAttrRespec then return core end
-	local bonus = usable and 500 or 0
+	local bonus = m.usable and 500 or 0
 	local adj = 0
-	if attrDefDelta > 0 then
-		adj = -attrDefDelta * 3.0
-	elseif attrDefDelta < 0 then
-		adj = (-attrDefDelta) * (preset == "dps" and 0.6 or 1.2)
+	if m.attrDeficitDelta > 0 then
+		adj = -m.attrDeficitDelta * 3.0
+	elseif m.attrDeficitDelta < 0 then
+		adj = (-m.attrDeficitDelta) * (preset == "dps" and 0.6 or 1.2)
 	end
 	return bonus + core + adj
 end
@@ -714,11 +735,11 @@ local function buildCraftedItem(rawStr, targetQuality, curQuality, targetSockets
 		if targetQuality and targetQuality > (curQuality or 0) then
 			it.quality = targetQuality
 		end
-		if targetSockets and targetSockets > 0 then
+		if runeList ~= nil and targetSockets and targetSockets > 0 then
 			it.itemSocketCount = targetSockets
 			it.runes = {}
 			for i = 1, targetSockets do
-				it.runes[i] = (runeList and runeList[i]) or "None"
+				it.runes[i] = runeList[i] or "None"
 			end
 			it:UpdateRunes()
 		end
@@ -774,6 +795,15 @@ local function computeEvalMetrics(om, os, slotName, ws, secBase, hasSec)
 		life = statOut.Life or 0,
 		lifeDiff = (statOut.Life or 0) - statBase.life,
 		lifePct = pct(statOut.Life or 0, statBase.life),
+		armour = statOut.Armour or 0,
+		armourDiff = (statOut.Armour or 0) - (statBase.armour or 0),
+		armourPct = pct(statOut.Armour or 0, statBase.armour or 0),
+		evasion = statOut.Evasion or 0,
+		evasionDiff = (statOut.Evasion or 0) - (statBase.evasion or 0),
+		evasionPct = pct(statOut.Evasion or 0, statBase.evasion or 0),
+		energyShield = statOut.EnergyShield or 0,
+		esDiff = (statOut.EnergyShield or 0) - (statBase.energyShield or 0),
+		esPct = pct(statOut.EnergyShield or 0, statBase.energyShield or 0),
 		fireResDiff = fireDiff,
 		coldResDiff = coldDiff,
 		lightResDiff = lightDiff,
@@ -803,6 +833,7 @@ function APP_EvaluateSlot(reqPath, outPath)
 	local maxSlotBudgetEx = tonumber(crafting.maxSlotBudgetEx) or 0
 	local preset = crafting.preset or "balanced"
 	local allowAttrRespec = crafting.allowAttrRespec == true
+	local defenseFocus = crafting.defenseFocus or ""
 	local curPrices = crafting.currencyPricesEx or {}
 	local allAugments = crafting.augments or {}
 	local artPriceEx = tonumber(curPrices.artificers) or 1.0
@@ -874,7 +905,6 @@ function APP_EvaluateSlot(reqPath, outPath)
 			local sObj = sampleEntry.itemObj
 			local baseType, specificType = sObj:GetSocketedAugmentTypes()
 			local baseM = computeEvalMetrics(sampleEntry.outMain, outSecList[1] or sampleEntry.outMain, slotName, ws, secBase, calcSec ~= nil)
-			local baseScore = scoreCraftMetrics(baseM.mainDpsPct, baseM.secDpsPct, baseM.ehpPct, baseM.lifePct, baseM.totalEleResDiff, baseM.attrDeficitDelta, baseM.usable, slotName, preset, categoryLabel, allowAttrRespec)
 			local hasAttrDeficit = (baseM.usable == false)
 
 			-- Build clean baseline clone with 1 empty socket for fair incremental delta probing
@@ -882,7 +912,8 @@ function APP_EvaluateSlot(reqPath, outPath)
 			if probeBase then
 				local pBaseOut = calcMain({ repSlotName = slotName, repItem = probeBase })
 				local pBaseM = computeEvalMetrics(pBaseOut, nil, slotName, ws, secBase, false)
-				local pBaseScore = scoreCraftMetrics(pBaseM.mainDpsPct, pBaseM.secDpsPct, pBaseM.ehpPct, pBaseM.lifePct, pBaseM.totalEleResDiff, pBaseM.attrDeficitDelta, pBaseM.usable, slotName, preset, categoryLabel, allowAttrRespec)
+				local pBaseScore = scoreCraftMetrics(pBaseM, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus)
+				local pBaseDefBonus = defenseFocusBonus(pBaseM, preset, defenseFocus)
 				local probed = {}
 				for _, aug in ipairs(allAugments) do
 					local priceEx = tonumber(aug.priceEx) or 0
@@ -898,9 +929,9 @@ function APP_EvaluateSlot(reqPath, outPath)
 								if pObj then
 									local om = calcMain({ repSlotName = slotName, repItem = pObj })
 									local m = computeEvalMetrics(om, nil, slotName, ws, secBase, false)
-									local sc = scoreCraftMetrics(m.mainDpsPct, m.secDpsPct, m.ehpPct, m.lifePct, m.totalEleResDiff, m.attrDeficitDelta, m.usable, slotName, preset, categoryLabel, allowAttrRespec) - pBaseScore
+									local sc = scoreCraftMetrics(m, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus) - pBaseScore
 									local dDps = m.mainDpsPct - pBaseM.mainDpsPct
-									local dDef = (m.ehpPct - pBaseM.ehpPct) + (m.totalEleResDiff - pBaseM.totalEleResDiff)
+									local dDef = (m.ehpPct - pBaseM.ehpPct) + (m.totalEleResDiff - pBaseM.totalEleResDiff) + (defenseFocusBonus(m, preset, defenseFocus) - pBaseDefBonus)
 									local dAttr = pBaseM.attrDeficitDelta - m.attrDeficitDelta
 									if sc > 0.05 or dDps > 0.05 or dDef > 0.5 or dAttr > 0.5 then
 										table.insert(probed, {
@@ -959,7 +990,7 @@ function APP_EvaluateSlot(reqPath, outPath)
 		local osBase = outSecList[i] or omBase
 		local baseM = computeEvalMetrics(omBase, osBase, slotName, ws, secBase, calcSec ~= nil)
 		local baseFastM = computeEvalMetrics(omBase, nil, slotName, ws, secBase, false)
-		local baseFastScore = scoreCraftMetrics(baseFastM.mainDpsPct, baseFastM.secDpsPct, baseFastM.ehpPct, baseFastM.lifePct, baseFastM.totalEleResDiff, baseFastM.attrDeficitDelta, baseFastM.usable, slotName, preset, categoryLabel, allowAttrRespec)
+		local baseFastScore = scoreCraftMetrics(baseFastM, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus)
 
 		local bestDetScore = baseFastScore
 		local bestDetPlan = nil
@@ -1032,7 +1063,7 @@ function APP_EvaluateSlot(reqPath, outPath)
 				local om = calcMain({ repSlotName = slotName, repItem = cObj })
 				local os = isSet2Slot and nil or om
 				local m = computeEvalMetrics(om, os, slotName, ws, secBase, false)
-				local sc = scoreCraftMetrics(m.mainDpsPct, m.secDpsPct, m.ehpPct, m.lifePct, m.totalEleResDiff, m.attrDeficitDelta, m.usable, slotName, preset, categoryLabel, allowAttrRespec)
+				local sc = scoreCraftMetrics(m, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus)
 				local plan = {
 					cObj = cObj,
 					om = om,
@@ -1179,6 +1210,15 @@ function APP_EvaluateSlot(reqPath, outPath)
 			life = m.life,
 			lifeDiff = m.lifeDiff,
 			lifePct = m.lifePct,
+			armour = m.armour,
+			armourDiff = m.armourDiff,
+			armourPct = m.armourPct,
+			evasion = m.evasion,
+			evasionDiff = m.evasionDiff,
+			evasionPct = m.evasionPct,
+			energyShield = m.energyShield,
+			esDiff = m.esDiff,
+			esPct = m.esPct,
 			fireResDiff = m.fireResDiff,
 			coldResDiff = m.coldResDiff,
 			lightResDiff = m.lightResDiff,
