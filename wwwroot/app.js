@@ -716,23 +716,90 @@
     });
   }
 
+  let rateLimitTimer = null;
+
+  function clearRateLimitTimer() {
+    if (rateLimitTimer) {
+      clearInterval(rateLimitTimer);
+      rateLimitTimer = null;
+    }
+  }
+
+  function renderStatusIndicator(st) {
+    const dot = $("statusDot");
+    const txt = $("statusText");
+    const meter = $("quotaMeter");
+    const qText = $("quotaText");
+    const qFill = $("quotaFill");
+    if (!dot || !txt || !st) return;
+
+    const rl = st.rateLimit || null;
+    if (!st.pobDetected) {
+      dot.className = "status-dot err";
+      txt.innerHTML = `${tip("PoB2", "Path of Building 2")} não encontrado`;
+    } else {
+      dot.className = "status-dot ok";
+      txt.innerHTML = `${tip("PoB2", "Path of Building 2")} pronto`;
+    }
+
+    if (meter && qText && qFill) {
+      const hard = rl?.searchHardCap5m || 0;
+      if (rl && (hard > 0 || rl.isRateLimited)) {
+        const used = rl.searchUsed5m || 0;
+        const safe = rl.searchSafeCap5m || 50;
+        const effHard = hard || 60;
+        const pct = rl.isRateLimited ? 100 : Math.min(100, Math.round((used / Math.max(1, safe)) * 100));
+        const margin = Math.max(0, effHard - safe);
+
+        meter.classList.remove("hidden", "warn", "err");
+        if ((rl.isRateLimited && !rl.isSoftLimited) || pct >= 95) meter.classList.add("err");
+        else if (rl.isSoftLimited || pct >= 70) meter.classList.add("warn");
+
+        qFill.style.width = `${pct}%`;
+        qText.textContent = rl.isRateLimited
+          ? (rl.isSoftLimited ? `Anti-ban · ${rl.waitSeconds}s` : `API em pausa · ${rl.waitSeconds}s`)
+          : `${used}/${safe} buscas (5m)`;
+        const baseSummary = rl.summary || `${used}/${safe} buscas (5m) · limite GGG ${effHard}`;
+        meter.setAttribute("data-tip", `${baseSummary} (${margin} buscas reservadas pro seu navegador)`);
+      } else {
+        meter.classList.add("hidden");
+      }
+    }
+
+    clearRateLimitTimer();
+    if (rl?.isRateLimited && rl.waitSeconds > 0) {
+      let remaining = rl.waitSeconds;
+      rateLimitTimer = setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearRateLimitTimer();
+          refreshRateLimitOnly();
+          return;
+        }
+        if (qText) {
+          qText.textContent = rl.isSoftLimited
+            ? `Anti-ban · ${remaining}s`
+            : `API em pausa · ${remaining}s`;
+        }
+      }, 1000);
+    }
+  }
+
+  async function refreshRateLimitOnly() {
+    try {
+      const st = await api("/api/status");
+      state.status = st;
+      renderStatusIndicator(st);
+    } catch {
+      // Ignore transient status refresh failures.
+    }
+  }
+
   async function refreshStatus() {
     try {
       const st = await api("/api/status");
       state.status = st;
-
-      const dot = $("statusDot");
-      const txt = $("statusText");
-      if (!st.pobDetected) {
-        dot.className = "status-dot err";
-        txt.innerHTML = `${tip("PoB2", "Path of Building 2")} não encontrado`;
-      } else if (st.rateLimit?.isRateLimited) {
-        dot.className = "status-dot warn";
-        txt.innerHTML = `${tip("API", "Interface oficial do mercado")} em pausa (${st.rateLimit.waitSeconds}s)`;
-      } else {
-        dot.className = "status-dot ok";
-        txt.innerHTML = `${tip("PoB2", "Path of Building 2")} pronto`;
-      }
+      renderStatusIndicator(st);
 
       $("cfgPoBDir").value = st.pobInstallDir || "";
       $("cfgPoBDocs").value = st.pobDocumentsDir || "";
@@ -1264,6 +1331,7 @@
       showToast("Erro ao verificar: " + e.message);
     } finally {
       inFlightVerifies.delete(verifyKey);
+      refreshRateLimitOnly();
     }
   }
 
@@ -1340,6 +1408,7 @@
       $("searchBtn").disabled = false;
       $("optimizeCacheBtn").disabled = false;
       $("searchSpinner").classList.add("hidden");
+      refreshRateLimitOnly();
     }
   }
 

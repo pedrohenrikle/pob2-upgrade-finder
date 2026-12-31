@@ -329,6 +329,12 @@ app.MapPost("/api/search-evaluate", async (
             catch (Exception ex)
             {
                 warnings.Add($"Falha ao buscar {spec.Category}: {ex.Message}");
+                if (ex.Message.Contains("cooldown", StringComparison.OrdinalIgnoreCase)
+                    || ex.Message.Contains("Proteção anti-ban", StringComparison.OrdinalIgnoreCase)
+                    || ex.Message.Contains("HTTP 429", StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
             }
         }
 

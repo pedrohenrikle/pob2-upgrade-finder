@@ -126,6 +126,59 @@ input[type="number"] {
 .status-dot.warn { background: var(--amber); }
 .status-dot.err { background: var(--red); }
 
+.quota-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.quota-meter.hidden {
+  display: none;
+}
+
+.quota-track {
+  width: 72px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.quota-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--green);
+  border-radius: 999px;
+  transition: width 0.25s ease, background-color 0.25s ease;
+}
+
+.quota-meter.warn {
+  border-color: rgba(230, 177, 76, 0.45);
+  color: var(--amber);
+}
+
+.quota-meter.warn .quota-fill {
+  background: var(--amber);
+}
+
+.quota-meter.err {
+  border-color: rgba(240, 106, 93, 0.5);
+  color: var(--red);
+}
+
+.quota-meter.err .quota-fill {
+  background: var(--red);
+}
+
 .container {
   max-width: 1180px;
   margin: 24px auto 64px;

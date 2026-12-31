@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,8 @@ public partial class TradeApiService
     private readonly AppConfigService _config;
     private readonly TradeRateLimiter _rateLimiter;
     private readonly HttpClient _http;
+    private readonly ConcurrentDictionary<string, (DateTimeOffset ExpiresAt, VerifyListingResponse Resp)> _verifyCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan VerifyCacheTtl = TimeSpan.FromSeconds(90);
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private static readonly JsonSerializerOptions IgnoreNullJsonOpts = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
@@ -75,9 +78,14 @@ public partial class TradeApiService
         var queryId = "";
         var total = 0;
         var ids = new List<string>();
+        var emptyFilterKeys = new HashSet<string>(StringComparer.Ordinal);
         string? lastError = null;
-        foreach (var body in bodies)
+        for (var i = 0; i < bodies.Count; i++)
         {
+            var (body, filterKey) = bodies[i];
+            if (emptyFilterKeys.Contains(filterKey))
+                continue;
+
             try
             {
                 var respJson = await SendWithRateLimitAsync("search", HttpMethod.Post, searchUrl, body, ct);
@@ -94,12 +102,16 @@ public partial class TradeApiService
                         if (!string.IsNullOrEmpty(id)) ids.Add(id);
                     }
                 }
-                if (total == 0 && body != bodies[^1])
-                    continue;
+                if (total == 0)
+                {
+                    emptyFilterKeys.Add(filterKey);
+                    if (i < bodies.Count - 1)
+                        continue;
+                }
                 lastError = null;
                 break;
             }
-            catch (Exception ex) when (ex.Message.Contains("HTTP 400") && body != bodies[^1])
+            catch (Exception ex) when (ex.Message.Contains("HTTP 400") && i < bodies.Count - 1)
             {
                 lastError = ex.Message;
             }
@@ -138,6 +150,10 @@ public partial class TradeApiService
         var maxPrice = req.MaxPrice > 0 ? req.MaxPrice : 2;
         var cur = (req.PriceCurrency ?? "").Trim();
         var statusOpt = string.IsNullOrWhiteSpace(req.Status) ? "securable" : req.Status;
+        var verifyCacheKey = $"{req.League}|{statusOpt}|{req.ListingId}";
+        if (_verifyCache.TryGetValue(verifyCacheKey, out var cachedVerify) && cachedVerify.ExpiresAt > DateTimeOffset.UtcNow)
+            return cachedVerify.Resp;
+
         var baseType = !string.IsNullOrWhiteSpace(req.BaseType) ? req.BaseType.Trim() : req.TypeLine.Trim();
 
         var payloads = new List<string>();
@@ -259,7 +275,7 @@ public partial class TradeApiService
                     : null;
                 if (found)
                 {
-                    return new VerifyListingResponse
+                    var resp = new VerifyListingResponse
                     {
                         ListingId = req.ListingId,
                         Status = "AVAILABLE",
@@ -267,10 +283,12 @@ public partial class TradeApiService
                         ResultCount = resultCount,
                         DirectUrl = searchLink
                     };
+                    _verifyCache[verifyCacheKey] = (DateTimeOffset.UtcNow.Add(VerifyCacheTtl), resp);
+                    return resp;
                 }
                 if (total > resultCount && resultCount > 0 && searchLink != null)
                 {
-                    return new VerifyListingResponse
+                    var resp = new VerifyListingResponse
                     {
                         ListingId = req.ListingId,
                         Status = "UNCONFIRMED",
@@ -278,8 +296,10 @@ public partial class TradeApiService
                         ResultCount = resultCount,
                         DirectUrl = searchLink
                     };
+                    _verifyCache[verifyCacheKey] = (DateTimeOffset.UtcNow.Add(VerifyCacheTtl), resp);
+                    return resp;
                 }
-                return new VerifyListingResponse
+                var soldResp = new VerifyListingResponse
                 {
                     ListingId = req.ListingId,
                     Status = "SOLD",
@@ -287,6 +307,8 @@ public partial class TradeApiService
                     ResultCount = resultCount,
                     DirectUrl = null
                 };
+                _verifyCache[verifyCacheKey] = (DateTimeOffset.UtcNow.Add(VerifyCacheTtl), soldResp);
+                return soldResp;
             }
             catch (Exception ex) when (ex.Message.Contains("HTTP 400") && i < payloads.Count - 1)
             {
@@ -380,7 +402,7 @@ public partial class TradeApiService
         category.StartsWith("weapon.", StringComparison.OrdinalIgnoreCase) &&
         category is not ("weapon.wand" or "weapon.staff" or "weapon.sceptre");
 
-    private static List<string> BuildQueries(string category, string archetype, int maxLevelReq, string priceCurrency, double maxPrice, string status, string defenseFocus, List<CustomStatFilter> customStats)
+    private static List<(string Body, string FilterKey)> BuildQueries(string category, string archetype, int maxLevelReq, string priceCurrency, double maxPrice, string status, string defenseFocus, List<CustomStatFilter> customStats)
     {
         var cur = (priceCurrency ?? "").Trim();
         object priceFilter = string.IsNullOrEmpty(cur)
@@ -422,13 +444,16 @@ public partial class TradeApiService
             };
         }
 
-        string Wrap(object filters, object[]? stats, object sort) => JsonSerializer.Serialize(new
-        {
-            query = new { status = new { option = status }, filters, stats },
-            sort
-        }, IgnoreNullJsonOpts);
+        (string Body, string FilterKey) Wrap(object filters, object[]? stats, object sort) => (
+            JsonSerializer.Serialize(new
+            {
+                query = new { status = new { option = status }, filters, stats },
+                sort
+            }, IgnoreNullJsonOpts),
+            JsonSerializer.Serialize(new { status, filters, stats }, IgnoreNullJsonOpts)
+        );
 
-        var list = new List<string>();
+        var list = new List<(string Body, string FilterKey)>();
         var isMartial = IsMartialWeaponCategory(category);
 
         // User-specified mandatory characteristics take priority

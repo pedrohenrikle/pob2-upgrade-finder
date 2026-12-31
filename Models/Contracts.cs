@@ -386,7 +386,11 @@ public class VerifyListingResponse
 public class RateLimitStatus
 {
     public bool IsRateLimited { get; set; }
+    public bool IsSoftLimited { get; set; }
     public int WaitSeconds { get; set; }
+    public int SearchUsed5m { get; set; }
+    public int SearchSafeCap5m { get; set; }
+    public int SearchHardCap5m { get; set; }
     public string Summary { get; set; } = "Pronto";
 }
 
