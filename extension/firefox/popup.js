@@ -17,7 +17,10 @@
 
   function setBadge(el, cls, text) {
     el.className = `badge ${cls}`;
-    el.innerHTML = `<span class="dot"></span>${text}`;
+    el.textContent = "";
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    el.append(dot, document.createTextNode(text));
   }
 
   async function render() {
