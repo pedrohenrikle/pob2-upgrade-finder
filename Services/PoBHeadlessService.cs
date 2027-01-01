@@ -236,7 +236,7 @@ public sealed class PoBHeadlessService : IDisposable
                         PriceCurrency = c.PriceCurrency, PriceStr = c.PriceStr, GoldFee = c.GoldFee, Trader = c.Trader,
                         Corrupted = c.Corrupted, Sockets = c.Sockets, PhysDmg = c.PhysDmg,
                         EleDmg = c.EleDmg, ChaosDmg = c.ChaosDmg, Aps = c.Aps, Mods = c.Mods,
-                        ItemString = c.ItemString, SearchUrl = c.SearchUrl,
+                        ItemString = c.ItemString, SearchUrl = c.SearchUrl, DirectTradeUrl = c.DirectTradeUrl,
                         Slot = slotName, Usable = r.Usable, ReqIssue = r.ReqIssue,
                         MainDps = r.MainDps, MainDpsPct = r.MainDpsPct, BaseMainDpsPct = r.BaseMainDpsPct,
                         SecDps = r.SecDps, SecDpsPct = r.SecDpsPct,

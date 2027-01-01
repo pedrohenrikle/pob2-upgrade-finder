@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,7 @@ public partial class TradeApiService
 {
     private readonly AppConfigService _config;
     private readonly TradeRateLimiter _rateLimiter;
+    private readonly CompanionBridgeService _companion;
     private readonly HttpClient _http;
     private readonly ConcurrentDictionary<string, (DateTimeOffset ExpiresAt, VerifyListingResponse Resp)> _verifyCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan VerifyCacheTtl = TimeSpan.FromSeconds(90);
@@ -23,10 +25,11 @@ public partial class TradeApiService
     [GeneratedRegex(@"\[([^\]]+)\]")]
     private static partial Regex BracketSimpleRegex();
 
-    public TradeApiService(AppConfigService config, TradeRateLimiter rateLimiter, IHttpClientFactory httpFactory)
+    public TradeApiService(AppConfigService config, TradeRateLimiter rateLimiter, CompanionBridgeService companion, IHttpClientFactory httpFactory)
     {
         _config = config;
         _rateLimiter = rateLimiter;
+        _companion = companion;
         _http = httpFactory.CreateClient("PoE");
     }
 
@@ -45,7 +48,8 @@ public partial class TradeApiService
         List<CustomStatFilter>? customStats,
         bool forceRefresh,
         bool onlyCache,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowStaleCache = false)
     {
         var category = string.IsNullOrWhiteSpace(tradeCategory) ? GetCategoryForTradeKey(slotKeyForCustomFilter) : tradeCategory;
         var applicable = FilterCustomStatsForSlot(customStats, slotKeyForCustomFilter);
@@ -60,11 +64,18 @@ public partial class TradeApiService
         if (!forceRefresh && File.Exists(cacheFile))
         {
             var age = DateTimeOffset.UtcNow - File.GetLastWriteTimeUtc(cacheFile);
-            if (onlyCache || age.TotalMinutes <= _config.Config.CacheMinutes)
+            if (onlyCache || allowStaleCache || age.TotalMinutes <= _config.Config.CacheMinutes)
             {
                 var cached = JsonSerializer.Deserialize<SlotQueryResult>(await File.ReadAllTextAsync(cacheFile, ct), JsonOpts);
                 if (cached != null)
+                {
+                    foreach (var it in cached.Items)
+                    {
+                        if (string.IsNullOrEmpty(it.DirectTradeUrl))
+                            it.DirectTradeUrl = BuildListingDirectUrl(it, league, category, status);
+                    }
                     return cached with { FromCache = true };
+                }
             }
         }
 
@@ -79,13 +90,16 @@ public partial class TradeApiService
         var total = 0;
         var ids = new List<string>();
         var emptyFilterKeys = new HashSet<string>(StringComparer.Ordinal);
+        var maxSearchAttempts = _companion.IsAuthenticated ? bodies.Count : Math.Min(2, bodies.Count);
+        var searchAttempts = 0;
         string? lastError = null;
-        for (var i = 0; i < bodies.Count; i++)
+        for (var i = 0; i < bodies.Count && searchAttempts < maxSearchAttempts; i++)
         {
             var (body, filterKey) = bodies[i];
             if (emptyFilterKeys.Contains(filterKey))
                 continue;
 
+            searchAttempts++;
             try
             {
                 var respJson = await SendWithRateLimitAsync("search", HttpMethod.Post, searchUrl, body, ct);
@@ -105,20 +119,21 @@ public partial class TradeApiService
                 if (total == 0)
                 {
                     emptyFilterKeys.Add(filterKey);
-                    if (i < bodies.Count - 1)
+                    if (i < bodies.Count - 1 && searchAttempts < maxSearchAttempts)
                         continue;
                 }
                 lastError = null;
                 break;
             }
-            catch (Exception ex) when (ex.Message.Contains("HTTP 400") && i < bodies.Count - 1)
+            catch (Exception ex) when (ex.Message.Contains("HTTP 400") && i < bodies.Count - 1 && searchAttempts < maxSearchAttempts)
             {
                 lastError = ex.Message;
             }
         }
         if (lastError != null) throw new InvalidOperationException(lastError);
 
-        var tradeUrl = string.IsNullOrEmpty(queryId) ? "" : $"https://www.pathofexile.com/trade2/search/poe2/{leagueEnc}/{queryId}";
+        var fallbackTradeUrl = bodies.Count > 0 ? BuildDirectSearchUrl(league, bodies[0].Body) : "";
+        var tradeUrl = string.IsNullOrEmpty(queryId) ? fallbackTradeUrl : $"https://www.pathofexile.com/trade2/search/poe2/{leagueEnc}/{queryId}";
         var items = new List<TradeCandidate>();
         if (ids.Count > 0 && !string.IsNullOrEmpty(queryId))
         {
@@ -132,7 +147,11 @@ public partial class TradeApiService
                     if (entry.TryGetProperty("item", out _))
                     {
                         var cand = ConvertTradeEntry(entry, tradeUrl);
-                        if (cand != null) items.Add(cand);
+                        if (cand != null)
+                        {
+                            cand.DirectTradeUrl = BuildListingDirectUrl(cand, league, category, status);
+                            items.Add(cand);
+                        }
                     }
                 }
             }
@@ -202,6 +221,33 @@ public partial class TradeApiService
             exactFilters["equipment_filters"] = new { filters = new { rune_sockets = new { min = req.Sockets, max = req.Sockets } } };
         if (typeFilters.Count > 0)
             exactFilters["type_filters"] = new { filters = typeFilters };
+
+        // 0. When authenticated via the browser companion extension, include seller account for exact 1-listing verification
+        if (_companion.IsAuthenticated && !string.IsNullOrWhiteSpace(req.Trader))
+        {
+            var authFilters = new Dictionary<string, object>(exactFilters)
+            {
+                ["trade_filters"] = new
+                {
+                    filters = new
+                    {
+                        account = new { input = req.Trader.Trim() },
+                        price = exactPriceFilter
+                    }
+                }
+            };
+            payloads.Add(JsonSerializer.Serialize(new
+            {
+                query = new
+                {
+                    status = new { option = statusOpt },
+                    name = uniqueName,
+                    type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                    filters = authFilters
+                },
+                sort = new { price = "asc" }
+            }, IgnoreNullJsonOpts));
+        }
 
         payloads.Add(JsonSerializer.Serialize(new
         {
@@ -674,9 +720,113 @@ public partial class TradeApiService
         return list;
     }
 
+    public static string BuildDirectSearchUrl(string league, string queryJson)
+    {
+        var inputBytes = Encoding.UTF8.GetBytes(queryJson);
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gz.Write(inputBytes, 0, inputBytes.Length);
+        }
+        var b64Url = Convert.ToBase64String(ms.ToArray())
+            .Replace('+', '-')
+            .Replace('/', '_')
+            .TrimEnd('=');
+        return $"https://www.pathofexile.com/trade2/search/poe2/{Uri.EscapeDataString(league)}/{b64Url}";
+    }
+
+    public static string BuildListingDirectUrl(TradeCandidate c, string league, string category, string status)
+    {
+        var cur = (c.PriceCurrency ?? "").Trim();
+        var statusOpt = string.IsNullOrWhiteSpace(status) ? "securable" : status;
+        var baseType = !string.IsNullOrWhiteSpace(c.BaseType) ? c.BaseType.Trim() : (c.TypeLine ?? "").Trim();
+        var rarityLower = (c.Rarity ?? "").Trim().ToLowerInvariant();
+        string? rarityFilter = rarityLower is "normal" or "magic" or "rare" or "unique" ? rarityLower : null;
+        string? uniqueName = (rarityFilter == "unique" && !string.IsNullOrWhiteSpace(c.Name) &&
+                              !string.Equals(c.Name.Trim(), baseType, StringComparison.OrdinalIgnoreCase))
+            ? c.Name.Trim()
+            : null;
+
+        var tradeFilters = new Dictionary<string, object>();
+        if (!string.IsNullOrWhiteSpace(c.Trader))
+            tradeFilters["account"] = new { input = c.Trader.Trim() };
+        if (c.PriceAmount > 0)
+        {
+            tradeFilters["price"] = string.IsNullOrEmpty(cur)
+                ? new { min = c.PriceAmount, max = c.PriceAmount }
+                : new { option = cur, min = c.PriceAmount, max = c.PriceAmount };
+        }
+
+        var typeFilters = new Dictionary<string, object>();
+        if (rarityFilter != null) typeFilters["rarity"] = new { option = rarityFilter };
+        if (c.Ilvl > 0) typeFilters["ilvl"] = new { min = c.Ilvl, max = c.Ilvl };
+
+        var catLower = (category ?? "").Trim().ToLowerInvariant();
+        var supportsQuality = c.Quality > 0 || (!catLower.StartsWith("jewel") && catLower != "flask.charm");
+        var supportsSockets = c.Sockets > 0 || catLower.StartsWith("weapon.") || (catLower.StartsWith("armour.") && catLower != "armour.quiver");
+
+        var miscFilters = new Dictionary<string, object>
+        {
+            ["corrupted"] = new { option = c.Corrupted ? "true" : "false" }
+        };
+        if (supportsQuality)
+            miscFilters["quality"] = new { min = c.Quality, max = c.Quality };
+
+        var filters = new Dictionary<string, object>
+        {
+            ["misc_filters"] = new { filters = miscFilters }
+        };
+        if (tradeFilters.Count > 0)
+            filters["trade_filters"] = new { filters = tradeFilters };
+        if (supportsSockets)
+            filters["equipment_filters"] = new { filters = new { rune_sockets = new { min = c.Sockets, max = c.Sockets } } };
+        if (typeFilters.Count > 0)
+            filters["type_filters"] = new { filters = typeFilters };
+
+        var queryJson = JsonSerializer.Serialize(new
+        {
+            query = new
+            {
+                status = new { option = statusOpt },
+                name = uniqueName,
+                type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                filters
+            },
+            sort = new { price = "asc" }
+        }, IgnoreNullJsonOpts);
+
+        return BuildDirectSearchUrl(league, queryJson);
+    }
+
     private async Task<string> SendWithRateLimitAsync(string bucket, HttpMethod method, string url, string? jsonBody, CancellationToken ct)
     {
         await _rateLimiter.WaitTurnAsync(bucket, ct);
+
+        if (_companion.IsAuthenticated)
+        {
+            CompanionBridgeService.CompanionHttpResponse? cResp = null;
+            try
+            {
+                cResp = await _companion.SendTradeRequestAsync(bucket, method, url, jsonBody, ct);
+            }
+            catch (InvalidOperationException)
+            {
+                // Companion disconnected mid-flight — fall back cleanly to direct HTTP below.
+            }
+
+            if (cResp != null)
+            {
+                _rateLimiter.UpdateFromHeaders(bucket, cResp.Headers, cResp.StatusCode);
+                if (cResp.StatusCode is 401 or 403)
+                {
+                    _companion.MarkLoggedOut();
+                }
+                if (cResp.StatusCode >= 200 && cResp.StatusCode < 300)
+                    return cResp.Body;
+                throw new InvalidOperationException($"HTTP {cResp.StatusCode} em {bucket}: {cResp.Body}");
+            }
+        }
+
         using var req = new HttpRequestMessage(method, url);
         if (jsonBody != null)
             req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");

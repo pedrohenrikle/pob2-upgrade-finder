@@ -780,6 +780,35 @@
       }
     }
 
+    const compBadge = $("companionBadge");
+    const compStatusEl = $("companionSettingsStatus");
+    const comp = st.companion || null;
+    if (compBadge) {
+      if (comp?.connected && comp.loggedIn) {
+        compBadge.className = "companion-pill ok tip";
+        compBadge.textContent = "Extensão ativa";
+        compBadge.setAttribute("data-tip", `${comp.browser || "Navegador"} logado no pathofexile.com · ${comp.requestsHandled || 0} buscas roteadas`);
+      } else if (comp?.connected) {
+        compBadge.className = "companion-pill warn tip";
+        compBadge.textContent = "Extensão · logar PoE";
+        compBadge.setAttribute("data-tip", "Extensão conectada, mas você está deslogado em pathofexile.com.");
+      } else {
+        compBadge.className = "companion-pill tip hidden";
+      }
+    }
+    if (compStatusEl) {
+      if (comp?.connected && comp.loggedIn) {
+        compStatusEl.textContent = `Conectada (${comp.browser || "navegador"}) · logado · ${comp.requestsHandled || 0} buscas`;
+        compStatusEl.className = "small pos";
+      } else if (comp?.connected) {
+        compStatusEl.textContent = `Conectada (${comp.browser || "navegador"}) · faça login em pathofexile.com`;
+        compStatusEl.className = "small companion-warn-text";
+      } else {
+        compStatusEl.textContent = "Desconectada (opcional)";
+        compStatusEl.className = "small text-muted";
+      }
+    }
+
     clearRateLimitTimer();
     if (rl?.isRateLimited && rl.waitSeconds > 0) {
       let remaining = rl.waitSeconds;
@@ -1089,7 +1118,9 @@
                     </div>
                     <div class="combo-item-actions">
                       <button type="button" class="btn btn-ghost btn-sm" data-action="verify-one" data-slot="${esc(it.slot)}" data-id="${esc(it.id)}">Checar</button>
-                      <button type="button" class="btn btn-secondary btn-sm" data-action="open-trade" data-slot="${esc(it.slot)}" data-id="${esc(it.id)}" data-tip="Abre diretamente este anúncio específico no site do Trade">Trade ↗</button>
+                      ${(it.directUrl || it.directTradeUrl)
+                        ? `<a class="btn btn-secondary btn-sm" href="${esc(it.directUrl || it.directTradeUrl)}" target="_blank" rel="noopener" data-tip="Abre este anúncio direto no Trade sem gastar cota da API">Trade ↗</a>`
+                        : `<button type="button" class="btn btn-secondary btn-sm" data-action="open-trade" data-slot="${esc(it.slot)}" data-id="${esc(it.id)}" data-tip="Abre diretamente este anúncio específico no site do Trade">Trade ↗</button>`}
                     </div>
                   </div>
                 `;
@@ -1163,6 +1194,7 @@
         <div class="slot-equipped">${eqText}</div>
         <div class="slot-toolbar-meta">
           <span>Top ${sr.items.length} de ${sr.totalListings} anúncios · ${sr.fromCache ? "cache local" : "ao vivo"}</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="refresh-slot" data-slot="${esc(sr.slot)}" data-tip="Busca apenas este slot ao vivo (economiza cota da API)">Atualizar slot</button>
           ${sr.tradeUrl ? `<a class="btn btn-ghost btn-sm" href="${esc(sr.tradeUrl)}" target="_blank" rel="noopener">Busca completa ↗</a>` : ""}
         </div>
       </div>
@@ -1236,7 +1268,9 @@
                   <td class="nowrap">${fmtDiff(it.fireResDiff)} / ${fmtDiff(it.coldResDiff)} / ${fmtDiff(it.lightResDiff)}</td>
                   <td class="td-actions">
                     <button type="button" class="btn btn-ghost btn-sm" data-action="verify-one" data-slot="${esc(it.slot)}" data-id="${esc(it.id)}">Checar</button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-action="open-trade" data-slot="${esc(it.slot)}" data-id="${esc(it.id)}" data-tip="Abre diretamente este anúncio específico no site do Trade">Trade ↗</button>
+                    ${(it.directUrl || it.directTradeUrl)
+                      ? `<a class="btn btn-secondary btn-sm" href="${esc(it.directUrl || it.directTradeUrl)}" target="_blank" rel="noopener" data-tip="Abre este anúncio direto no Trade sem gastar cota da API">Trade ↗</a>`
+                      : `<button type="button" class="btn btn-secondary btn-sm" data-action="open-trade" data-slot="${esc(it.slot)}" data-id="${esc(it.id)}" data-tip="Abre diretamente este anúncio específico no site do Trade">Trade ↗</button>`}
                   </td>
                 </tr>
               `;
@@ -1391,6 +1425,90 @@
     }
   }
 
+  function buildSearchPayload(slots, forceRefresh, onlyCache) {
+    const allowArtificer = Boolean($("craftArtificerCheck")?.checked);
+    const allowRunes = Boolean($("craftRunesCheck")?.checked);
+    const allowSoulCores = Boolean($("craftSoulCoresCheck")?.checked);
+    const allowQuality = Boolean($("craftQualityCheck")?.checked);
+    const allowVaalSocket = Boolean($("craftVaalCheck")?.checked);
+    const craftEnabled = allowArtificer || allowRunes || allowSoulCores || allowQuality || allowVaalSocket;
+    return {
+      league: $("leagueInput").value.trim(),
+      maxLevelReq: Number($("maxLevelInput").value) || state.build.level,
+      priceCurrency: $("currencySelect").value,
+      maxPricePerSlot: Number($("maxPerSlotInput").value) || 2,
+      totalBudget: Number($("totalBudgetInput").value) || 7,
+      status: $("statusSelect").value,
+      preset: state.preset,
+      defenseFocus: $("defenseFocusSelect")?.value || "",
+      slots,
+      customStats: state.customStats,
+      forceRefresh,
+      onlyCache,
+      allowAttrRespec: Boolean($("allowAttrRespecCheck")?.checked),
+      craft: {
+        enabled: craftEnabled,
+        allowArtificer,
+        allowRunes,
+        allowSoulCores,
+        allowQuality,
+        allowVaalSocket
+      }
+    };
+  }
+
+  async function refreshSingleSlot(slot) {
+    if (!state.build || !slot) return;
+    $("searchBtn").disabled = true;
+    $("optimizeCacheBtn").disabled = true;
+    $("searchSpinner").classList.remove("hidden");
+    $("searchStatus").textContent = `Atualizando ${getSlotLabel(slot)}…`;
+    try {
+      const res = await api("/api/search-evaluate", {
+        method: "POST",
+        body: JSON.stringify(buildSearchPayload([slot], true, false))
+      });
+      if (res.warnings?.length) {
+        showToast(res.warnings[0], 5000);
+      }
+      const updatedSlot = res.slots?.[0];
+      if (!updatedSlot) {
+        showToast(`Nenhum anúncio retornado para ${getSlotLabel(slot)}.`);
+        return;
+      }
+      if (state.results) {
+        const idx = (state.results.slots || []).findIndex(s => s.slot === slot);
+        if (idx >= 0) state.results.slots[idx] = updatedSlot;
+        else state.results.slots.push(updatedSlot);
+        const allSlots = state.results.slots.map(s => s.slot);
+        try {
+          const comboRes = await api("/api/search-evaluate", {
+            method: "POST",
+            body: JSON.stringify(buildSearchPayload(allSlots, false, true))
+          });
+          state.activeSlotTab = slot;
+          renderResults(comboRes);
+        } catch {
+          state.activeSlotTab = slot;
+          renderCombosAndTabsOnly(state.results);
+        }
+      } else {
+        state.activeSlotTab = slot;
+        renderResults(res);
+      }
+      showToast(`${getSlotLabel(slot)} atualizado (${updatedSlot.items.length} itens).`);
+      $("searchStatus").textContent = `Slot ${getSlotLabel(slot)} atualizado às ${new Date().toLocaleTimeString("pt-BR")}`;
+    } catch (e) {
+      showToast("Erro ao atualizar slot: " + e.message, 5000);
+      $("searchStatus").textContent = "";
+    } finally {
+      $("searchBtn").disabled = false;
+      $("optimizeCacheBtn").disabled = false;
+      $("searchSpinner").classList.add("hidden");
+      refreshRateLimitOnly();
+    }
+  }
+
   async function runSearch(onlyCache = false) {
     if (!state.build) return showToast("Carregue uma build primeiro.");
     const slots = Array.from(document.querySelectorAll("#slotCheckboxes input:checked")).map(i => i.value);
@@ -1404,41 +1522,12 @@
       : "Consultando o Trade e simulando no PoB2…";
 
     try {
-      const allowArtificer = Boolean($("craftArtificerCheck")?.checked);
-      const allowRunes = Boolean($("craftRunesCheck")?.checked);
-      const allowSoulCores = Boolean($("craftSoulCoresCheck")?.checked);
-      const allowQuality = Boolean($("craftQualityCheck")?.checked);
-      const allowVaalSocket = Boolean($("craftVaalCheck")?.checked);
-      const craftEnabled = allowArtificer || allowRunes || allowSoulCores || allowQuality || allowVaalSocket;
-
       const res = await api("/api/search-evaluate", {
         method: "POST",
-        body: JSON.stringify({
-          league: $("leagueInput").value.trim(),
-          maxLevelReq: Number($("maxLevelInput").value) || state.build.level,
-          priceCurrency: $("currencySelect").value,
-          maxPricePerSlot: Number($("maxPerSlotInput").value) || 2,
-          totalBudget: Number($("totalBudgetInput").value) || 7,
-          status: $("statusSelect").value,
-          preset: state.preset,
-          defenseFocus: $("defenseFocusSelect")?.value || "",
-          slots,
-          customStats: state.customStats,
-          forceRefresh: false,
-          onlyCache,
-          allowAttrRespec: Boolean($("allowAttrRespecCheck")?.checked),
-          craft: {
-            enabled: craftEnabled,
-            allowArtificer,
-            allowRunes,
-            allowSoulCores,
-            allowQuality,
-            allowVaalSocket
-          }
-        })
+        body: JSON.stringify(buildSearchPayload(slots, false, onlyCache))
       });
       renderResults(res);
-      $("searchStatus").textContent = `Atualizado às ${new Date().toLocaleTimeString("pt-BR")}`;
+      $("searchStatus").textContent = `Atualizado às ${new Date().toLocaleTimeString("pt-BR")}${res.usedCompanion ? " · via extensão" : ""}`;
     } catch (e) {
       $("searchStatus").textContent = "";
       showToast("Erro: " + e.message, 5000);
@@ -1612,6 +1701,18 @@
     };
   });
 
+  $("companionBadge").onclick = (e) => {
+    refreshRateLimitOnly();
+    openModal("settingsModal", e.currentTarget);
+  };
+  $("openExtFolderBtn").onclick = async () => {
+    try {
+      await api("/api/companion/open-folder", { method: "POST" });
+      showToast("Pasta da extensão aberta no Explorer.");
+    } catch (e) {
+      showToast("Erro ao abrir pasta: " + e.message);
+    }
+  };
   $("updateBannerBtn").onclick = () => applyUpdate();
   $("checkUpdateBtn").onclick = () => checkForUpdates(true);
   $("searchBtn").onclick = () => runSearch(false);
@@ -1632,6 +1733,8 @@
     const action = el.dataset.action;
     if (action === "select-slot") {
       selectSlotTab(el.dataset.slot);
+    } else if (action === "refresh-slot") {
+      refreshSingleSlot(el.dataset.slot);
     } else if (action === "verify-one") {
       verifyOrOpenListing(el.dataset.slot, el.dataset.id, false);
     } else if (action === "open-trade") {

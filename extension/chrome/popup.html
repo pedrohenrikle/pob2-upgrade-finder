@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PoB2 Upgrade Finder Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="head">
+    <img src="icons/icon-48.png" alt="" width="22" height="22" />
+    <div>
+      <h1>PoB2 Companion</h1>
+      <p id="subInfo" class="sub">v1.0.0</p>
+    </div>
+  </header>
+
+  <section class="status-list">
+    <div class="row">
+      <span class="label">App local</span>
+      <span id="appStatus" class="badge"><span class="dot"></span>Verificando…</span>
+    </div>
+    <div class="row">
+      <span class="label">Login pathofexile.com</span>
+      <span id="poeStatus" class="badge"><span class="dot"></span>Verificando…</span>
+    </div>
+    <div class="row">
+      <span class="label">Buscas roteadas</span>
+      <strong id="reqCount">0</strong>
+    </div>
+  </section>
+
+  <div id="permBox" class="warn-box hidden">
+    <span>Permita acesso a <code>pathofexile.com</code> para ler o status de login e fazer buscas autenticadas.</span>
+    <button id="grantPermBtn" type="button" class="btn btn-primary">Permitir pathofexile.com</button>
+  </div>
+
+  <p id="errBox" class="err-box hidden"></p>
+
+  <section class="port-row">
+    <label for="portInput">Porta do app</label>
+    <input id="portInput" type="number" min="1" max="65535" value="5080" />
+    <button id="reconnectBtn" type="button" class="btn btn-secondary">Reconectar</button>
+  </section>
+
+  <footer class="actions">
+    <button id="openAppBtn" type="button" class="btn btn-primary">Abrir app</button>
+    <button id="openTradeBtn" type="button" class="btn btn-secondary">Abrir PoE2 Trade</button>
+  </footer>
+
+  <p class="note">Não lê nem envia seu POESESSID ou cookies.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

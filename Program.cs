@@ -26,6 +26,7 @@ builder.Services.AddHttpClient("PoE", c =>
 });
 builder.Services.AddSingleton<AppConfigService>();
 builder.Services.AddSingleton<TradeRateLimiter>();
+builder.Services.AddSingleton<CompanionBridgeService>();
 builder.Services.AddSingleton<MarketCurrencyService>();
 builder.Services.AddSingleton<CraftingMarketService>();
 builder.Services.AddSingleton<MarketStatsService>();
@@ -60,7 +61,44 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 
-app.MapGet("/api/status", (AppConfigService cfg, PoBHeadlessService pob, TradeRateLimiter rl) =>
+var extensionDir = Directory.Exists(Path.Combine(baseDir, "extension"))
+    ? Path.Combine(baseDir, "extension")
+    : Path.Combine(Directory.GetCurrentDirectory(), "extension");
+
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
+
+app.Map("/ws/companion", async (HttpContext ctx, CompanionBridgeService companion) =>
+{
+    if (!CompanionBridgeService.IsAllowedHandshake(ctx.Request))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    if (!ctx.WebSockets.IsWebSocketRequest)
+    {
+        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+    using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+    await companion.HandleConnectionAsync(ws, ctx.RequestAborted);
+});
+
+app.MapPost("/api/companion/open-folder", () =>
+{
+    if (!Directory.Exists(extensionDir))
+        return Results.BadRequest(new { error = "Pasta da extensão não encontrada nesta instalação." });
+    try
+    {
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{extensionDir}\"") { UseShellExecute = true });
+        return Results.Ok(new { ok = true, path = extensionDir });
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+});
+
+app.MapGet("/api/status", (AppConfigService cfg, PoBHeadlessService pob, TradeRateLimiter rl, CompanionBridgeService companion) =>
 {
     var localBuilds = cfg.ListLocalBuilds();
     return Results.Ok(new
@@ -72,6 +110,7 @@ app.MapGet("/api/status", (AppConfigService cfg, PoBHeadlessService pob, TradeRa
         pobDocumentsDir = cfg.Config.PoBDocumentsDir,
         localBuilds = localBuilds.Select(p => new { path = p, name = Path.GetFileNameWithoutExtension(p), updated = File.GetLastWriteTimeUtc(p) }),
         rateLimit = rl.GetStatus(),
+        companion = companion.GetStatus(extensionDir),
         currentBuild = pob.CurrentBuild,
         cacheMinutes = cfg.Config.CacheMinutes,
         port = cfg.Config.Port
@@ -246,6 +285,7 @@ app.MapPost("/api/search-evaluate", async (
     SearchAndEvaluateRequest req,
     PoBHeadlessService pob,
     TradeApiService trade,
+    CompanionBridgeService companion,
     MarketCurrencyService currencies,
     CraftingMarketService craftingMarket,
     CancellationToken ct) =>
@@ -316,14 +356,29 @@ app.MapPost("/api/search-evaluate", async (
         }
 
         var fetchedByKey = new Dictionary<string, TradeApiService.SlotQueryResult>();
+        var hitRateLimit = false;
         foreach (var (searchKey, spec) in uniqueSearches)
         {
+            if (hitRateLimit)
+            {
+                try
+                {
+                    var cachedRes = await trade.SearchSlotAsync(
+                        spec.Category, spec.SlotKeyForCustom, archetype, league, maxLv,
+                        priceCurrency, maxPerSlot, req.Status, defenseFocus, spec.Custom,
+                        forceRefresh: false, onlyCache: true, ct, allowStaleCache: true);
+                    if (cachedRes.Items.Count > 0)
+                        fetchedByKey[searchKey] = cachedRes;
+                }
+                catch { }
+                continue;
+            }
             try
             {
                 var res = await trade.SearchSlotAsync(
                     spec.Category, spec.SlotKeyForCustom, archetype, league, maxLv,
                     priceCurrency, maxPerSlot, req.Status, defenseFocus, spec.Custom,
-                    req.ForceRefresh, req.OnlyCache, ct);
+                    req.ForceRefresh, req.OnlyCache, ct, allowStaleCache: req.OnlyCache);
                 fetchedByKey[searchKey] = res;
             }
             catch (Exception ex)
@@ -333,7 +388,20 @@ app.MapPost("/api/search-evaluate", async (
                     || ex.Message.Contains("Proteção anti-ban", StringComparison.OrdinalIgnoreCase)
                     || ex.Message.Contains("HTTP 429", StringComparison.OrdinalIgnoreCase))
                 {
-                    break;
+                    hitRateLimit = true;
+                    try
+                    {
+                        var stale = await trade.SearchSlotAsync(
+                            spec.Category, spec.SlotKeyForCustom, archetype, league, maxLv,
+                            priceCurrency, maxPerSlot, req.Status, defenseFocus, spec.Custom,
+                            forceRefresh: false, onlyCache: true, ct, allowStaleCache: true);
+                        if (stale.Items.Count > 0)
+                        {
+                            fetchedByKey[searchKey] = stale;
+                            warnings.Add($"Usando cache salvo para {spec.Category} e demais slots disponíveis.");
+                        }
+                    }
+                    catch { }
                 }
             }
         }
@@ -357,6 +425,8 @@ app.MapPost("/api/search-evaluate", async (
                 e.TotalCostNormalized = Math.Max(0, e.NormalizedCost) + e.CraftCostNormalized;
                 e.UtilityScore = BudgetOptimizer.ComputeUtilityScore(e, item.Slot);
                 e.BudgetCurrencyLabel = budgetLabel;
+                if (string.IsNullOrEmpty(e.DirectTradeUrl))
+                    e.DirectTradeUrl = TradeApiService.BuildListingDirectUrl(e, league, item.Category, req.Status);
                 e.Score = BudgetOptimizer.ScoreCandidate(e, item.Slot, req.Preset, item.CategoryLabel, req.AllowAttrRespec, defenseFocus);
             }
 
@@ -397,6 +467,7 @@ app.MapPost("/api/search-evaluate", async (
             BudgetCurrencyId = priceCurrency,
             BudgetCurrencyLabel = budgetLabel,
             RatesLive = currencyData.RatesLive,
+            UsedCompanion = companion.IsAuthenticated,
             DefenseFocus = defenseFocus,
             Slots = slotResults,
             Combos = combos,

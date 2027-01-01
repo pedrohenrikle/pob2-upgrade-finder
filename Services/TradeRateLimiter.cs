@@ -167,6 +167,25 @@ public class TradeRateLimiter
 
     public void UpdateFromHeaders(string bucket, HttpResponseHeaders headers, int statusCode)
     {
+        UpdateFromHeaderLookup(bucket, name => headers.TryGetValues(name, out var vals) ? vals : null, statusCode);
+    }
+
+    public void UpdateFromHeaders(string bucket, IDictionary<string, string> headers, int statusCode)
+    {
+        UpdateFromHeaderLookup(bucket, name =>
+        {
+            if (headers.TryGetValue(name, out var v)) return [v];
+            foreach (var kv in headers)
+            {
+                if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
+                    return [kv.Value];
+            }
+            return null;
+        }, statusCode);
+    }
+
+    private void UpdateFromHeaderLookup(string bucket, Func<string, IEnumerable<string>?> lookup, int statusCode)
+    {
         var normBucket = NormalizeBucket(bucket);
         var now = DateTimeOffset.UtcNow;
 
@@ -174,11 +193,13 @@ public class TradeRateLimiter
         {
             PruneAll(now);
 
+            var sawActivePenalty = false;
             if (statusCode == 429)
             {
+                sawActivePenalty = true;
                 var seconds = 60;
-                if (headers.TryGetValues("Retry-After", out var raVals) &&
-                    int.TryParse(raVals.FirstOrDefault(), out var ra))
+                var raVals = lookup("Retry-After");
+                if (raVals != null && int.TryParse(raVals.FirstOrDefault(), out var ra))
                 {
                     seconds = Math.Max(ra, 1);
                 }
@@ -189,7 +210,8 @@ public class TradeRateLimiter
             }
 
             var ruleGroups = new List<string>();
-            if (headers.TryGetValues("X-Rate-Limit-Rules", out var ruleVals))
+            var ruleVals = lookup("X-Rate-Limit-Rules");
+            if (ruleVals != null)
             {
                 var raw = string.Join(",", ruleVals);
                 foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -211,7 +233,8 @@ public class TradeRateLimiter
                 var stateHeader = $"X-Rate-Limit-{group}-State";
 
                 var caps = new Dictionary<int, (int MaxHits, int Penalty)>();
-                if (headers.TryGetValues(capHeader, out var capVals))
+                var capVals = lookup(capHeader);
+                if (capVals != null)
                 {
                     var rawCap = string.Join(",", capVals);
                     foreach (var part in rawCap.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -228,7 +251,8 @@ public class TradeRateLimiter
                     }
                 }
 
-                if (headers.TryGetValues(stateHeader, out var stateVals))
+                var stateVals = lookup(stateHeader);
+                if (stateVals != null)
                 {
                     var rawState = string.Join(",", stateVals);
                     summaryParts.Add($"{group}:{rawState}");
@@ -249,6 +273,7 @@ public class TradeRateLimiter
 
                         if (activePenalty > 0)
                         {
+                            sawActivePenalty = true;
                             var penaltyEnd = now.AddSeconds(activePenalty + BufferSeconds);
                             if (penaltyEnd > _penaltyUntil) _penaltyUntil = penaltyEnd;
                         }
@@ -300,6 +325,9 @@ public class TradeRateLimiter
                 }
             }
 
+            if (statusCode >= 200 && statusCode < 300 && !sawActivePenalty)
+                _penaltyUntil = DateTimeOffset.MinValue;
+
             if (statusCode != 429 && parsedAnyState)
                 _lastSummary = $"OK ({string.Join(" | ", summaryParts)})";
 
@@ -331,8 +359,9 @@ public class TradeRateLimiter
     private RuleWindow? GetSearch5mRule()
     {
         var rules = GetBucketRules("search");
-        return rules.FirstOrDefault(r => r.PeriodSeconds == 300 && string.Equals(r.RuleGroup, "Ip", StringComparison.OrdinalIgnoreCase))
-            ?? rules.FirstOrDefault(r => r.PeriodSeconds == 300);
+        return rules.FirstOrDefault(r => r.PeriodSeconds == 300 && string.Equals(r.RuleGroup, "Account", StringComparison.OrdinalIgnoreCase))
+            ?? rules.FirstOrDefault(r => r.PeriodSeconds == 300 && string.Equals(r.RuleGroup, "Ip", StringComparison.OrdinalIgnoreCase))
+            ?? rules.Where(r => r.PeriodSeconds == 300).OrderByDescending(r => r.MaxHits).FirstOrDefault();
     }
 
     private static TimeSpan ComputeSpacing(string normBucket, List<RuleWindow> rules)

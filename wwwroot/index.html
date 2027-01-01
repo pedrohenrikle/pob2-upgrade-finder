@@ -4,9 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PoB2 Upgrade Finder</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20270101r1" />
-  <link rel="icon" href="favicon.ico?v=20270101r1" sizes="any" />
-  <link rel="stylesheet" href="styles.css?v=20270101r1" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=20270101r2" />
+  <link rel="icon" href="favicon.ico?v=20270101r2" sizes="any" />
+  <link rel="stylesheet" href="styles.css?v=20270101r2" />
 </head>
 <body>
   <header class="topbar">
@@ -25,6 +25,7 @@
           <span id="quotaFill" class="quota-fill"></span>
         </span>
       </div>
+      <button id="companionBadge" type="button" class="companion-pill tip hidden" data-tip=""></button>
       <button id="updateBannerBtn" type="button" class="btn btn-update hidden"></button>
       <button id="settingsBtn" type="button" class="btn btn-ghost">Configurações</button>
     </div>
@@ -283,6 +284,20 @@
         </label>
       </div>
 
+      <div id="companionSettingsBox" class="companion-settings-box">
+        <div class="companion-settings-head">
+          <span class="field-label">Extensão do navegador (Chrome / Brave / Firefox)</span>
+          <span id="companionSettingsStatus" class="small text-muted">Verificando…</span>
+        </div>
+        <p class="small text-muted companion-settings-note">
+          Conecta as buscas à sua sessão logada em <code>pathofexile.com</code> (sem ler cookies/POESESSID), liberando limites de conta e verificação exata.
+        </p>
+        <div class="modal-meta-actions">
+          <button id="openExtFolderBtn" type="button" class="btn btn-secondary btn-sm">Abrir pasta da extensão</button>
+          <span class="small text-muted">Use <code>extension\chrome</code> ou <code>extension\firefox</code></span>
+        </div>
+      </div>
+
       <div class="modal-meta-row">
         <span id="appVersionMeta" class="small text-muted"></span>
         <div class="modal-meta-actions">
@@ -300,6 +315,6 @@
 
   <div id="floatingTip" class="floating-tip" role="tooltip"></div>
   <div id="attrPopover" class="attr-popover hidden" role="tooltip"></div>
-  <script src="app.js?v=20270101r1"></script>
+  <script src="app.js?v=20270101r2"></script>
 </body>
 </html>

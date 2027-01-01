@@ -164,6 +164,7 @@ public class TradeCandidate
     public List<string> Mods { get; set; } = [];
     public string ItemString { get; set; } = "";
     public string SearchUrl { get; set; } = "";
+    public string? DirectTradeUrl { get; set; }
 }
 
 public class MarketCurrencyOption
@@ -360,6 +361,7 @@ public class SearchAndEvaluateResponse
     public string BudgetCurrencyId { get; set; } = "";
     public string BudgetCurrencyLabel { get; set; } = "ex eq.";
     public bool RatesLive { get; set; }
+    public bool UsedCompanion { get; set; }
     public string DefenseFocus { get; set; } = "";
     public List<SlotEvaluationResult> Slots { get; set; } = [];
     public List<ComboResult> Combos { get; set; } = [];
@@ -395,6 +397,17 @@ public class VerifyListingResponse
     public int ResultCount { get; set; }
     public string? DirectUrl { get; set; }
     public string? Error { get; set; }
+}
+
+public class CompanionStatus
+{
+    public bool Connected { get; set; }
+    public bool LoggedIn { get; set; }
+    public string Browser { get; set; } = "";
+    public string Version { get; set; } = "";
+    public int RequestsHandled { get; set; }
+    public string ExtensionDir { get; set; } = "";
+    public DateTimeOffset? ConnectedAt { get; set; }
 }
 
 public class RateLimitStatus
