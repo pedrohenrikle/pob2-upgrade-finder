@@ -71,8 +71,7 @@ public partial class TradeApiService
                 {
                     foreach (var it in cached.Items)
                     {
-                        if (string.IsNullOrEmpty(it.DirectTradeUrl))
-                            it.DirectTradeUrl = BuildListingDirectUrl(it, league, category, status);
+                        it.DirectTradeUrl = BuildListingDirectUrl(it, league, category, status);
                     }
                     return cached with { FromCache = true };
                 }
@@ -175,9 +174,9 @@ public partial class TradeApiService
 
         var baseType = !string.IsNullOrWhiteSpace(req.BaseType) ? req.BaseType.Trim() : req.TypeLine.Trim();
 
-        var payloads = new List<string>();
+        var payloads = new List<(string Body, bool HasAccount)>();
 
-        // 1. Precision exact-item query (WITHOUT account — GGG now rejects trade_filters.filters.account for unauthenticated Trade2 searches)
+        // 1. Precision exact-item query (WITHOUT account — GGG rejects trade_filters.filters.account for unauthenticated Trade2 searches)
         var rarityLower = (req.Rarity ?? "").Trim().ToLowerInvariant();
         string? rarityFilter = rarityLower is "normal" or "magic" or "rare" or "unique" ? rarityLower : null;
         string? uniqueName = (rarityFilter == "unique" && !string.IsNullOrWhiteSpace(req.ItemName) &&
@@ -197,20 +196,22 @@ public partial class TradeApiService
             ? new { max = maxPrice }
             : new { option = cur, max = maxPrice };
 
-        var typeFilters = new Dictionary<string, object>();
-        if (rarityFilter != null) typeFilters["rarity"] = new { option = rarityFilter };
-        if (req.Ilvl > 0) typeFilters["ilvl"] = new { min = req.Ilvl, max = req.Ilvl };
-
         var catLower = (req.Category ?? "").Trim().ToLowerInvariant();
         var supportsQuality = req.Quality > 0 || (!catLower.StartsWith("jewel") && catLower != "flask.charm");
         var supportsSockets = req.Sockets > 0 || catLower.StartsWith("weapon.") || (catLower.StartsWith("armour.") && catLower != "armour.quiver");
+
+        var baseTypeFilters = new Dictionary<string, object>();
+        if (rarityFilter != null) baseTypeFilters["rarity"] = new { option = rarityFilter };
+        if (req.Ilvl > 0) baseTypeFilters["ilvl"] = new { min = req.Ilvl, max = req.Ilvl };
+
+        var exactTypeFilters = new Dictionary<string, object>(baseTypeFilters);
+        if (supportsQuality)
+            exactTypeFilters["quality"] = new { min = req.Quality, max = req.Quality };
 
         var miscFilters = new Dictionary<string, object>
         {
             ["corrupted"] = new { option = req.Corrupted ? "true" : "false" }
         };
-        if (supportsQuality)
-            miscFilters["quality"] = new { min = req.Quality, max = req.Quality };
 
         var exactFilters = new Dictionary<string, object>
         {
@@ -219,89 +220,126 @@ public partial class TradeApiService
         };
         if (supportsSockets)
             exactFilters["equipment_filters"] = new { filters = new { rune_sockets = new { min = req.Sockets, max = req.Sockets } } };
-        if (typeFilters.Count > 0)
-            exactFilters["type_filters"] = new { filters = typeFilters };
+        if (exactTypeFilters.Count > 0)
+            exactFilters["type_filters"] = new { filters = exactTypeFilters };
+
+        var emptyStats = new object[] { new { type = "and", filters = Array.Empty<object>() } };
+
+        // Medium filters (type + unique name + rarity + ilvl + exact price)
+        var mediumFilters = new Dictionary<string, object>
+        {
+            ["trade_filters"] = new { filters = new { price = exactPriceFilter } }
+        };
+        if (baseTypeFilters.Count > 0)
+            mediumFilters["type_filters"] = new { filters = baseTypeFilters };
 
         // 0. When authenticated via the browser companion extension, include seller account for exact 1-listing verification
         if (_companion.IsAuthenticated && !string.IsNullOrWhiteSpace(req.Trader))
         {
+            var traderInput = req.Trader.Trim();
             var authFilters = new Dictionary<string, object>(exactFilters)
             {
                 ["trade_filters"] = new
                 {
                     filters = new
                     {
-                        account = new { input = req.Trader.Trim() },
+                        account = new { input = traderInput },
                         price = exactPriceFilter
                     }
                 }
             };
-            payloads.Add(JsonSerializer.Serialize(new
+            payloads.Add((JsonSerializer.Serialize(new
             {
                 query = new
                 {
                     status = new { option = statusOpt },
                     name = uniqueName,
                     type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                    stats = emptyStats,
                     filters = authFilters
                 },
                 sort = new { price = "asc" }
-            }, IgnoreNullJsonOpts));
+            }, IgnoreNullJsonOpts), true));
+
+            var authMediumFilters = new Dictionary<string, object>(mediumFilters)
+            {
+                ["trade_filters"] = new
+                {
+                    filters = new
+                    {
+                        account = new { input = traderInput },
+                        price = exactPriceFilter
+                    }
+                }
+            };
+            payloads.Add((JsonSerializer.Serialize(new
+            {
+                query = new
+                {
+                    status = new { option = statusOpt },
+                    name = uniqueName,
+                    type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                    stats = emptyStats,
+                    filters = authMediumFilters
+                },
+                sort = new { price = "asc" }
+            }, IgnoreNullJsonOpts), true));
         }
 
-        payloads.Add(JsonSerializer.Serialize(new
+        payloads.Add((JsonSerializer.Serialize(new
         {
             query = new
             {
                 status = new { option = statusOpt },
                 name = uniqueName,
                 type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                stats = emptyStats,
                 filters = exactFilters
             },
             sort = new { price = "asc" }
-        }, IgnoreNullJsonOpts));
+        }, IgnoreNullJsonOpts), false));
 
         // 2. Medium fallback (type + unique name + rarity + ilvl + exact price)
-        var mediumFilters = new Dictionary<string, object>
-        {
-            ["trade_filters"] = new { filters = new { price = exactPriceFilter } }
-        };
-        if (typeFilters.Count > 0)
-            mediumFilters["type_filters"] = new { filters = typeFilters };
-
-        payloads.Add(JsonSerializer.Serialize(new
+        payloads.Add((JsonSerializer.Serialize(new
         {
             query = new
             {
                 status = new { option = statusOpt },
                 name = uniqueName,
                 type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                stats = emptyStats,
                 filters = mediumFilters
             },
             sort = new { price = "asc" }
-        }, IgnoreNullJsonOpts));
+        }, IgnoreNullJsonOpts), false));
 
         // 3. Broad fallback (type + max price)
-        payloads.Add(JsonSerializer.Serialize(new
+        payloads.Add((JsonSerializer.Serialize(new
         {
             query = new
             {
                 status = new { option = statusOpt },
                 type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+                stats = emptyStats,
                 filters = new
                 {
                     trade_filters = new { filters = new { price = fallbackPriceFilter } }
                 }
             },
             sort = new { price = "asc" }
-        }, IgnoreNullJsonOpts));
+        }, IgnoreNullJsonOpts), false));
+
+        var sellerDirectUrl = !string.IsNullOrWhiteSpace(req.Trader)
+            ? BuildListingDirectUrlCore(req.League, req.Category, statusOpt, req.Rarity, req.ItemName, baseType, req.Ilvl, req.Quality, req.Sockets, req.Corrupted, req.Trader, req.ExactPrice, cur)
+            : null;
 
         string? lastError = null;
         for (var i = 0; i < payloads.Count; i++)
         {
+            var (payloadBody, hasAccount) = payloads[i];
             try
             {
-                var respJson = await SendWithRateLimitAsync("search", HttpMethod.Post, searchUrl, payloads[i], ct);
+                var respJson = await SendWithRateLimitAsync("search", HttpMethod.Post, searchUrl, payloadBody, ct);
                 using var parsedDoc = JsonDocument.Parse(respJson);
                 var doc = parsedDoc.RootElement;
                 var qid = doc.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
@@ -319,6 +357,9 @@ public partial class TradeApiService
                 var searchLink = !string.IsNullOrEmpty(qid)
                     ? $"https://www.pathofexile.com/trade2/search/poe2/{leagueEnc}/{qid}"
                     : null;
+                var resolvedDirectUrl = (hasAccount && searchLink != null)
+                    ? searchLink
+                    : (sellerDirectUrl ?? searchLink);
                 if (found)
                 {
                     var resp = new VerifyListingResponse
@@ -327,12 +368,12 @@ public partial class TradeApiService
                         Status = "AVAILABLE",
                         TotalMatches = total,
                         ResultCount = resultCount,
-                        DirectUrl = searchLink
+                        DirectUrl = resolvedDirectUrl
                     };
                     _verifyCache[verifyCacheKey] = (DateTimeOffset.UtcNow.Add(VerifyCacheTtl), resp);
                     return resp;
                 }
-                if (total > resultCount && resultCount > 0 && searchLink != null)
+                if (total > resultCount && resultCount > 0 && resolvedDirectUrl != null)
                 {
                     var resp = new VerifyListingResponse
                     {
@@ -340,7 +381,7 @@ public partial class TradeApiService
                         Status = "UNCONFIRMED",
                         TotalMatches = total,
                         ResultCount = resultCount,
-                        DirectUrl = searchLink
+                        DirectUrl = resolvedDirectUrl
                     };
                     _verifyCache[verifyCacheKey] = (DateTimeOffset.UtcNow.Add(VerifyCacheTtl), resp);
                     return resp;
@@ -722,7 +763,20 @@ public partial class TradeApiService
 
     public static string BuildDirectSearchUrl(string league, string queryJson)
     {
-        var inputBytes = Encoding.UTF8.GetBytes(queryJson);
+        var innerJson = queryJson;
+        try
+        {
+            using var doc = JsonDocument.Parse(queryJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("query", out var innerEl) &&
+                innerEl.ValueKind == JsonValueKind.Object)
+            {
+                innerJson = innerEl.GetRawText();
+            }
+        }
+        catch { }
+
+        var inputBytes = Encoding.UTF8.GetBytes(innerJson);
         using var ms = new MemoryStream();
         using (var gz = new GZipStream(ms, CompressionLevel.Optimal, leaveOpen: true))
         {
@@ -737,40 +791,70 @@ public partial class TradeApiService
 
     public static string BuildListingDirectUrl(TradeCandidate c, string league, string category, string status)
     {
-        var cur = (c.PriceCurrency ?? "").Trim();
-        var statusOpt = string.IsNullOrWhiteSpace(status) ? "securable" : status;
         var baseType = !string.IsNullOrWhiteSpace(c.BaseType) ? c.BaseType.Trim() : (c.TypeLine ?? "").Trim();
-        var rarityLower = (c.Rarity ?? "").Trim().ToLowerInvariant();
+        return BuildListingDirectUrlCore(
+            league,
+            category,
+            status,
+            c.Rarity,
+            c.Name,
+            baseType,
+            c.Ilvl,
+            c.Quality,
+            c.Sockets,
+            c.Corrupted,
+            c.Trader,
+            c.PriceAmount,
+            c.PriceCurrency);
+    }
+
+    private static string BuildListingDirectUrlCore(
+        string league,
+        string category,
+        string status,
+        string? rarity,
+        string? itemName,
+        string baseType,
+        int ilvl,
+        int quality,
+        int sockets,
+        bool corrupted,
+        string? trader,
+        double priceAmount,
+        string? priceCurrency)
+    {
+        var cur = (priceCurrency ?? "").Trim();
+        var statusOpt = string.IsNullOrWhiteSpace(status) ? "securable" : status;
+        var rarityLower = (rarity ?? "").Trim().ToLowerInvariant();
         string? rarityFilter = rarityLower is "normal" or "magic" or "rare" or "unique" ? rarityLower : null;
-        string? uniqueName = (rarityFilter == "unique" && !string.IsNullOrWhiteSpace(c.Name) &&
-                              !string.Equals(c.Name.Trim(), baseType, StringComparison.OrdinalIgnoreCase))
-            ? c.Name.Trim()
+        string? uniqueName = (rarityFilter == "unique" && !string.IsNullOrWhiteSpace(itemName) &&
+                              !string.Equals(itemName.Trim(), baseType, StringComparison.OrdinalIgnoreCase))
+            ? itemName.Trim()
             : null;
 
         var tradeFilters = new Dictionary<string, object>();
-        if (!string.IsNullOrWhiteSpace(c.Trader))
-            tradeFilters["account"] = new { input = c.Trader.Trim() };
-        if (c.PriceAmount > 0)
+        if (!string.IsNullOrWhiteSpace(trader))
+            tradeFilters["account"] = new { input = trader.Trim() };
+        if (priceAmount > 0)
         {
             tradeFilters["price"] = string.IsNullOrEmpty(cur)
-                ? new { min = c.PriceAmount, max = c.PriceAmount }
-                : new { option = cur, min = c.PriceAmount, max = c.PriceAmount };
+                ? new { min = priceAmount, max = priceAmount }
+                : new { option = cur, min = priceAmount, max = priceAmount };
         }
+
+        var catLower = (category ?? "").Trim().ToLowerInvariant();
+        var supportsQuality = quality > 0 || (!catLower.StartsWith("jewel") && catLower != "flask.charm");
+        var supportsSockets = sockets > 0 || catLower.StartsWith("weapon.") || (catLower.StartsWith("armour.") && catLower != "armour.quiver");
 
         var typeFilters = new Dictionary<string, object>();
         if (rarityFilter != null) typeFilters["rarity"] = new { option = rarityFilter };
-        if (c.Ilvl > 0) typeFilters["ilvl"] = new { min = c.Ilvl, max = c.Ilvl };
-
-        var catLower = (category ?? "").Trim().ToLowerInvariant();
-        var supportsQuality = c.Quality > 0 || (!catLower.StartsWith("jewel") && catLower != "flask.charm");
-        var supportsSockets = c.Sockets > 0 || catLower.StartsWith("weapon.") || (catLower.StartsWith("armour.") && catLower != "armour.quiver");
+        if (ilvl > 0) typeFilters["ilvl"] = new { min = ilvl, max = ilvl };
+        if (supportsQuality) typeFilters["quality"] = new { min = quality, max = quality };
 
         var miscFilters = new Dictionary<string, object>
         {
-            ["corrupted"] = new { option = c.Corrupted ? "true" : "false" }
+            ["corrupted"] = new { option = corrupted ? "true" : "false" }
         };
-        if (supportsQuality)
-            miscFilters["quality"] = new { min = c.Quality, max = c.Quality };
 
         var filters = new Dictionary<string, object>
         {
@@ -779,23 +863,20 @@ public partial class TradeApiService
         if (tradeFilters.Count > 0)
             filters["trade_filters"] = new { filters = tradeFilters };
         if (supportsSockets)
-            filters["equipment_filters"] = new { filters = new { rune_sockets = new { min = c.Sockets, max = c.Sockets } } };
+            filters["equipment_filters"] = new { filters = new { rune_sockets = new { min = sockets, max = sockets } } };
         if (typeFilters.Count > 0)
             filters["type_filters"] = new { filters = typeFilters };
 
-        var queryJson = JsonSerializer.Serialize(new
+        var innerQueryJson = JsonSerializer.Serialize(new
         {
-            query = new
-            {
-                status = new { option = statusOpt },
-                name = uniqueName,
-                type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
-                filters
-            },
-            sort = new { price = "asc" }
+            status = new { option = statusOpt },
+            name = uniqueName,
+            type = string.IsNullOrWhiteSpace(baseType) ? null : baseType,
+            stats = new object[] { new { type = "and", filters = Array.Empty<object>() } },
+            filters
         }, IgnoreNullJsonOpts);
 
-        return BuildDirectSearchUrl(league, queryJson);
+        return BuildDirectSearchUrl(league, innerQueryJson);
     }
 
     private async Task<string> SendWithRateLimitAsync(string bucket, HttpMethod method, string url, string? jsonBody, CancellationToken ct)
