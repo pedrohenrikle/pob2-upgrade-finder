@@ -2,13 +2,16 @@
   "use strict";
 
   const ext = globalThis.browser ?? globalThis.chrome;
+  const hasBrowserPromiseApi = typeof globalThis.browser !== "undefined";
   const $ = (id) => document.getElementById(id);
 
   function sendMsg(msg) {
+    if (hasBrowserPromiseApi) {
+      return ext.runtime.sendMessage(msg).then((d) => d || {}).catch(() => ({}));
+    }
     return new Promise((resolve) => {
       try {
-        const res = ext.runtime.sendMessage(msg, (data) => resolve(data || {}));
-        if (res && typeof res.then === "function") res.then((d) => resolve(d || {})).catch(() => resolve({}));
+        ext.runtime.sendMessage(msg, (data) => resolve(data || {}));
       } catch {
         resolve({});
       }
@@ -63,7 +66,7 @@
 
   $("grantPermBtn").onclick = async () => {
     try {
-      const req = { origins: ["https://www.pathofexile.com/*"] };
+      const req = { origins: ["https://www.pathofexile.com/*", "http://127.0.0.1/*"] };
       if (ext.permissions?.request) {
         const res = ext.permissions.request(req);
         if (res && typeof res.then === "function") await res;

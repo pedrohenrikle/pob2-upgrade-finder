@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PoB2 Upgrade Finder Companion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Conecta o PoB2 Upgrade Finder local à sua sessão logada no Path of Exile 2 (Chrome, Brave, Edge) sem copiar cookies.",
   "permissions": [
     "cookies",

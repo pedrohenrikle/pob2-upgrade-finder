@@ -2,13 +2,15 @@
   "use strict";
 
   const ext = globalThis.browser ?? globalThis.chrome;
+  const hasBrowserPromiseApi = typeof globalThis.browser !== "undefined";
   const DEFAULT_PORT = 5080;
   const TRADE_API_PREFIX = "https://www.pathofexile.com/api/trade2/";
   const POE_ORIGIN = "https://www.pathofexile.com";
-  const EXT_VERSION = "1.0.0";
+  const EXT_VERSION = "1.0.1";
   const ALARM_NAME = "pob2-companion-keepalive";
 
   let ws = null;
+  let connectSeq = 0;
   let reconnectTimer = null;
   let backoffMs = 3000;
   let currentPort = DEFAULT_PORT;
@@ -29,10 +31,12 @@
   }
 
   function storageGet(keys) {
+    if (hasBrowserPromiseApi) {
+      return ext.storage.local.get(keys).then((d) => d || {}).catch(() => ({}));
+    }
     return new Promise((resolve) => {
       try {
-        const res = ext.storage.local.get(keys, (data) => resolve(data || {}));
-        if (res && typeof res.then === "function") res.then((d) => resolve(d || {})).catch(() => resolve({}));
+        ext.storage.local.get(keys, (data) => resolve(data || {}));
       } catch {
         resolve({});
       }
@@ -40,10 +44,12 @@
   }
 
   function storageSet(obj) {
+    if (hasBrowserPromiseApi) {
+      return ext.storage.local.set(obj).catch(() => {});
+    }
     return new Promise((resolve) => {
       try {
-        const res = ext.storage.local.set(obj, () => resolve());
-        if (res && typeof res.then === "function") res.then(() => resolve()).catch(() => resolve());
+        ext.storage.local.set(obj, () => resolve());
       } catch {
         resolve();
       }
@@ -52,11 +58,13 @@
 
   function checkPermission() {
     if (!ext.permissions?.contains) return Promise.resolve(true);
+    const req = { origins: [`${POE_ORIGIN}/*`] };
+    if (hasBrowserPromiseApi) {
+      return ext.permissions.contains(req).then((ok) => Boolean(ok)).catch(() => true);
+    }
     return new Promise((resolve) => {
       try {
-        const req = { origins: [`${POE_ORIGIN}/*`] };
-        const res = ext.permissions.contains(req, (ok) => resolve(Boolean(ok)));
-        if (res && typeof res.then === "function") res.then((ok) => resolve(Boolean(ok))).catch(() => resolve(true));
+        ext.permissions.contains(req, (ok) => resolve(Boolean(ok)));
       } catch {
         resolve(true);
       }
@@ -66,11 +74,13 @@
   // Only checks whether the session cookie exists — never reads or transmits its value.
   function checkLoggedIn() {
     if (!ext.cookies?.get) return Promise.resolve(false);
+    const req = { url: POE_ORIGIN, name: "POESESSID" };
+    if (hasBrowserPromiseApi) {
+      return ext.cookies.get(req).then((cookie) => Boolean(cookie && cookie.value)).catch(() => false);
+    }
     return new Promise((resolve) => {
       try {
-        const req = { url: POE_ORIGIN, name: "POESESSID" };
-        const res = ext.cookies.get(req, (cookie) => resolve(Boolean(cookie && cookie.value)));
-        if (res && typeof res.then === "function") res.then((cookie) => resolve(Boolean(cookie && cookie.value))).catch(() => resolve(false));
+        ext.cookies.get(req, (cookie) => resolve(Boolean(cookie && cookie.value)));
       } catch {
         resolve(false);
       }
@@ -160,10 +170,16 @@
   }
 
   async function connect(force = false) {
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-      if (!force) return;
-      try { ws.close(); } catch {}
+    if (!force && ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
+    const seq = ++connectSeq;
+    if (ws) {
+      const prev = ws;
       ws = null;
+      connected = false;
+      try { prev.close(); } catch {}
     }
 
     if (reconnectTimer) {
@@ -175,6 +191,8 @@
     currentPort = Math.max(1, Math.min(65535, Number(stored.port) || DEFAULT_PORT));
     hasHostPermission = await checkPermission();
     loggedIn = hasHostPermission ? await checkLoggedIn() : false;
+
+    if (seq !== connectSeq) return;
 
     const wsUrl = `ws://127.0.0.1:${currentPort}/ws/companion`;
     try {
@@ -214,16 +232,28 @@
       };
 
       sock.onclose = () => {
-        if (ws === sock) ws = null;
+        if (ws !== sock) return;
+        ws = null;
         connected = false;
         updateBadge();
         scheduleReconnect();
       };
 
       sock.onerror = () => {
-        lastError = `App local não encontrado na porta ${currentPort}.`;
+        if (ws !== sock) return;
+        const portAtError = currentPort;
+        lastError = `App local não encontrado na porta ${portAtError}.`;
+        fetch(`http://127.0.0.1:${portAtError}/api/status`, { cache: "no-store" })
+          .then((resp) => {
+            if (ws !== sock || connected) return;
+            if (resp.ok) {
+              lastError = `App online na porta ${portAtError}, mas WebSocket bloqueado.`;
+            }
+          })
+          .catch(() => {});
       };
     } catch (err) {
+      if (seq !== connectSeq) return;
       connected = false;
       lastError = String(err?.message || err);
       updateBadge();
@@ -266,8 +296,16 @@
     if (!msg || !msg.type) return false;
     if (msg.type === "get_state") {
       Promise.all([checkPermission(), checkLoggedIn()]).then(([perm, li]) => {
+        const prevLoggedIn = loggedIn;
+        connected = Boolean(ws && ws.readyState === WebSocket.OPEN);
         hasHostPermission = perm;
         loggedIn = perm && li;
+        if (connected && loggedIn !== prevLoggedIn) {
+          sendWs({ type: "auth_status", loggedIn });
+        }
+        if (!connected && (!ws || ws.readyState !== WebSocket.CONNECTING)) {
+          connect();
+        }
         updateBadge();
         sendResponse({
           connected,
