@@ -16,11 +16,11 @@ Chrome / Brave / Edge / Opera / Vivaldi
 
 Firefox (109+)
 --------------
-1. Abra about:debugging#/runtime/this-firefox
-2. Clique em "Carregar extensão temporária..." ("Load Temporary Add-on...").
-3. Selecione o arquivo: extension\firefox\manifest.json
-4. Se o Firefox pedir permissão de host para pathofexile.com, clique no ícone
-   da extensão e use o botão "Permitir pathofexile.com".
+A extensão já vem assinada pela Mozilla e fica instalada permanentemente
+(com atualizações automáticas pelo GitHub).
 
-Obs.: No Firefox, extensões não assinadas ficam ativas até fechar o navegador
-(basta recarregar o manifest.json quando abrir o Firefox de novo).
+1. No PoB2 Upgrade Finder, abra "Configurações" e clique em "Instalar no Firefox"
+   (ou arraste o arquivo extension\pob2-companion-firefox.xpi para uma aba do Firefox).
+2. Confirme a instalação na janela do Firefox.
+3. Se o Firefox pedir permissão de host para pathofexile.com, clique no ícone
+   da extensão e use o botão "Permitir pathofexile.com".

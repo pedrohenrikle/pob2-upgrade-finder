@@ -98,6 +98,14 @@ app.MapPost("/api/companion/open-folder", () =>
     }
 });
 
+app.MapGet("/api/companion/pob2-companion-firefox.xpi", () =>
+{
+    var xpiPath = Path.Combine(extensionDir, "pob2-companion-firefox.xpi");
+    if (!File.Exists(xpiPath))
+        return Results.NotFound(new { error = "Arquivo .xpi assinado do Firefox não encontrado nesta instalação." });
+    return Results.File(xpiPath, "application/x-xpinstall");
+});
+
 app.MapGet("/api/status", (AppConfigService cfg, PoBHeadlessService pob, TradeRateLimiter rl, CompanionBridgeService companion) =>
 {
     var localBuilds = cfg.ListLocalBuilds();
