@@ -10,7 +10,7 @@ namespace PoB2UpgradeFinder.Services;
 
 public sealed partial class AppUpdateService
 {
-    public const string CurrentVersion = "2027.01.01-r2";
+    public const string CurrentVersion = "2027.01.01-r3";
 
     private readonly AppConfigService _config;
     private readonly HttpClient _http;
