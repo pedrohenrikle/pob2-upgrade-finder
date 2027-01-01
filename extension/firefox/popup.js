@@ -26,14 +26,18 @@
     el.append(dot, document.createTextNode(text));
   }
 
+  let detectedPort = 5080;
+
   async function render() {
     const st = await sendMsg({ type: "get_state" });
-    $("subInfo").textContent = `v${st.version || "1.0.0"} · ${st.browser || "browser"}`;
+    $("subInfo").textContent = `v${st.version || "1.0.2"} · ${st.browser || "browser"}`;
     $("reqCount").textContent = String(st.requestsHandled || 0);
-    if (st.port) $("portInput").value = String(st.port);
+    if (st.port) detectedPort = Number(st.port) || 5080;
 
     if (st.connected) {
       setBadge($("appStatus"), "ok", "Conectado");
+    } else if (st.searching) {
+      setBadge($("appStatus"), "warn", "Procurando…");
     } else {
       setBadge($("appStatus"), "err", "Offline");
     }
@@ -49,8 +53,12 @@
       $("permBox").classList.add("hidden");
     }
 
+    const reconBtn = $("reconnectBtn");
+    reconBtn.disabled = Boolean(st.searching);
+    reconBtn.textContent = st.searching ? "Procurando…" : "Reconectar";
+
     const errBox = $("errBox");
-    if (!st.connected && st.lastError) {
+    if (!st.connected && !st.searching && st.lastError) {
       errBox.textContent = st.lastError;
       errBox.classList.remove("hidden");
     } else {
@@ -59,9 +67,11 @@
   }
 
   $("reconnectBtn").onclick = async () => {
-    const port = Number($("portInput").value) || 5080;
-    await sendMsg({ type: "set_port", port });
-    setTimeout(render, 400);
+    const reconBtn = $("reconnectBtn");
+    reconBtn.disabled = true;
+    reconBtn.textContent = "Procurando…";
+    await sendMsg({ type: "reconnect" });
+    render();
   };
 
   $("grantPermBtn").onclick = async () => {
@@ -77,8 +87,7 @@
   };
 
   $("openAppBtn").onclick = () => {
-    const port = Number($("portInput").value) || 5080;
-    ext.tabs?.create({ url: `http://127.0.0.1:${port}` });
+    ext.tabs?.create({ url: `http://127.0.0.1:${detectedPort}` });
   };
 
   $("openTradeBtn").onclick = () => {
