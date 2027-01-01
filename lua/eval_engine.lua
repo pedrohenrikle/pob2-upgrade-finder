@@ -36,6 +36,11 @@ local STATE = {
 	enemyLevel = 1,
 	mainSkillIdx = 1,
 	secSkillIdx = 1,
+	mainSkillEntry = nil,
+	secSkillEntry = nil,
+	mainIsFullDps = false,
+	secIsFullDps = false,
+	fullDpsRefSkill = nil,
 	mainSkillWs = 1,
 	secSkillWs = 1,
 	mainSkillName = "",
@@ -44,8 +49,119 @@ local STATE = {
 	baseMain = nil,
 	baseSec = nil,
 	setBestSkillIdx = {},
+	setBestSkillEntry = {},
 	setBestBase = {},
 }
+
+local function stripColorCodes(s)
+	if not s then return "" end
+	local cleaned = tostring(s):gsub("%^x%x%x%x%x%x", ""):gsub("%^%d", "")
+	return cleaned:match("^%s*(.-)%s*$") or ""
+end
+
+local function effectiveDps(o, isFullDps)
+	if not o then return 0 end
+	if isFullDps then
+		return o.FullDPS or o.fullDPS or 0
+	end
+	return o.CombinedDPS or o.combinedDPS or 0
+end
+
+local function extractSkillDpsList(o)
+	local out = {}
+	if not o or type(o.SkillDPS) ~= "table" then return out end
+	for _, s in ipairs(o.SkillDPS) do
+		local cnt = tonumber(s.count) or 1
+		local rawDps = tonumber(s.dps) or 0
+		local total = rawDps * cnt
+		if total > 0 then
+			local nm = stripColorCodes(s.name or s.source or "")
+			if nm == "" then nm = "Skill" end
+			table.insert(out, {
+				name = nm,
+				dps = total,
+				count = cnt,
+				skillPart = s.skillPart or "",
+				source = s.source or "",
+			})
+		end
+	end
+	return out
+end
+
+local function sameSkillEntry(a, b)
+	if not a and not b then return true end
+	if not a or not b then return false end
+	if (a.isFullDps == true) ~= (b.isFullDps == true) then return false end
+	if a.isFullDps then return true end
+	return a.index == b.index and (a.activeSkillIdx or 1) == (b.activeSkillIdx or 1)
+end
+
+local function getDisplaySkillName(activeSkill)
+	if not activeSkill then return "" end
+	if build.calcsTab and build.calcsTab.calcs and build.calcsTab.calcs.getActiveSkillDisplayName then
+		local okN, resN = pcall(build.calcsTab.calcs.getActiveSkillDisplayName, activeSkill)
+		if okN and resN then return stripColorCodes(resN) end
+	end
+	if activeSkill.activeEffect and activeSkill.activeEffect.grantedEffect then
+		return stripColorCodes(activeSkill.activeEffect.grantedEffect.name or "")
+	end
+	return ""
+end
+
+local function selectSkillEntry(entry)
+	local target = entry
+	if not target or target.isFullDps then
+		target = STATE.fullDpsRefSkill
+	end
+	if not target or not build.skillsTab or not build.skillsTab.socketGroupList then return end
+	local groups = build.skillsTab.socketGroupList
+	local wantRaw = target.rawName or ""
+
+	local chosenIdx = target.index
+	local chosenSub = target.activeSkillIdx or 1
+	local grp = chosenIdx and groups[chosenIdx] or nil
+
+	-- Verify stored (index, activeSkillIdx) still matches target.rawName in case replacing an item shifted item-granted skill groups.
+	local matches = false
+	if grp then
+		if type(grp.displaySkillList) == "table" and #grp.displaySkillList > 0 then
+			if chosenSub <= #grp.displaySkillList then
+				local nm = getDisplaySkillName(grp.displaySkillList[chosenSub])
+				if wantRaw == "" or nm == wantRaw then
+					matches = true
+				end
+			end
+		else
+			matches = true
+		end
+	end
+
+	if not matches and wantRaw ~= "" then
+		for gi, g in ipairs(groups) do
+			if type(g.displaySkillList) == "table" then
+				for si, act in ipairs(g.displaySkillList) do
+					if getDisplaySkillName(act) == wantRaw then
+						chosenIdx = gi
+						chosenSub = si
+						grp = g
+						matches = true
+						break
+					end
+				end
+			end
+			if matches then break end
+		end
+	end
+
+	if not chosenIdx or chosenIdx < 1 or not grp then return end
+	if type(grp.displaySkillList) == "table" and #grp.displaySkillList > 0 and chosenSub > #grp.displaySkillList then
+		chosenSub = 1
+	end
+	grp.mainActiveSkill = chosenSub
+	grp.mainActiveSkillCalcs = chosenSub
+	build.mainSocketGroup = chosenIdx
+end
 
 local function readFile(path)
 	local f = assert(io.open(path, "r"))
@@ -60,9 +176,11 @@ local function writeFile(path, text)
 	f:close()
 end
 
-local function extractMetrics(o)
+local function extractMetrics(o, isFullDps)
+	local combined = o.CombinedDPS or 0
+	local full = o.FullDPS or 0
 	return {
-		combinedDPS = o.CombinedDPS or 0,
+		combinedDPS = combined,
 		totalDPS = o.TotalDPS or 0,
 		averageHit = o.AverageHit or 0,
 		averageDamage = o.AverageDamage or 0,
@@ -75,7 +193,9 @@ local function extractMetrics(o)
 		poisonDPS = o.PoisonDPS or 0,
 		impaleDPS = o.ImpaleDPS or 0,
 		cullingDPS = o.CullingDPS or 0,
-		fullDPS = o.FullDPS or 0,
+		fullDPS = full,
+		fullDotDPS = o.FullDotDPS or 0,
+		effectiveDPS = isFullDps and full or combined,
 		hitChance = o.HitChance or 0,
 		speed = o.Speed or 0,
 		totalEHP = o.TotalEHP or 0,
@@ -127,21 +247,42 @@ end
 local function detectArchetype()
 	local env = build.calcsTab and build.calcsTab.mainEnv
 	local mainSkill = env and env.player and env.player.mainSkill
-	local flags = mainSkill and mainSkill.skillFlags
+	local flags = (mainSkill and mainSkill.skillFlags)
+		or (mainSkill and mainSkill.activeEffect and mainSkill.activeEffect.statSet and mainSkill.activeEffect.statSet.skillFlags)
 	if flags then
 		if flags.minion then return "minion" end
 		if flags.spell and not flags.attack then return "spell" end
+	end
+	local types = mainSkill and mainSkill.skillTypes
+	if types and SkillType then
+		if types[SkillType.Minion] then return "minion" end
+		if types[SkillType.Spell] and not types[SkillType.Attack] then return "spell" end
 	end
 	return "attack"
 end
 
 local function getSkillListAndMatch(preferMain, preferSec)
 	local list = {}
-	local mainIdx, secIdx
+	local seenNames = {}
+	local mainEntry, secEntry
+
+	local function uniqueName(base)
+		local nm = base
+		if not seenNames[nm] then
+			seenNames[nm] = 1
+			return nm
+		end
+		local idx = seenNames[nm] + 1
+		seenNames[nm] = idx
+		return nm .. " (#" .. idx .. ")"
+	end
+
+	local origMain = build.mainSocketGroup or 1
+	local origSubByGroup = {}
 	for i, group in ipairs(build.skillsTab.socketGroupList) do
+		origSubByGroup[i] = group.mainActiveSkill or 1
 		local g = group.gemList and group.gemList[1]
-		local name = (g and g.nameSpec and g.nameSpec ~= "") and g.nameSpec or (group.label ~= "" and group.label or ("Skill " .. i))
-		local isDefault = (group.source == "Default Attack") or (name == "Bow Shot" or name == "Default Attack" or name == "Mace Strike" or name == "Spear Stab" or name == "Crossbow Shot" or name == "Quarterstaff Strike" or name == "Dagger Stab")
+		local groupBaseName = (g and g.nameSpec and g.nameSpec ~= "") and g.nameSpec or (group.label ~= "" and group.label or ("Skill " .. i))
 		local supportCount = 0
 		if group.gemList then
 			for gi = 2, #group.gemList do
@@ -150,95 +291,238 @@ local function getSkillListAndMatch(preferMain, preferSec)
 				end
 			end
 		end
-		table.insert(list, { index = i, name = name, enabled = group.enabled ~= false, fromItem = (g and g.fromItem) == true, isDefault = isDefault, supportCount = supportCount })
-		if preferMain and preferMain ~= "" and name == preferMain then mainIdx = i end
-		if preferSec and preferSec ~= "" and name == preferSec then secIdx = i end
+		local isFromItem = (g and g.fromItem) == true
+		local incFull = (group.includeInFullDPS == true)
+		local displayList = group.displaySkillList
+		if type(displayList) == "table" and #displayList > 0 then
+			for subIdx, activeSkill in ipairs(displayList) do
+				local rawName = ""
+				if build.calcsTab and build.calcsTab.calcs and build.calcsTab.calcs.getActiveSkillDisplayName then
+					local okN, resN = pcall(build.calcsTab.calcs.getActiveSkillDisplayName, activeSkill)
+					if okN and resN then rawName = stripColorCodes(resN) end
+				end
+				if rawName == "" and activeSkill.activeEffect and activeSkill.activeEffect.grantedEffect then
+					rawName = stripColorCodes(activeSkill.activeEffect.grantedEffect.name or "")
+				end
+				if rawName == "" then rawName = groupBaseName end
+
+				local label = rawName
+				if #displayList > 1 and rawName ~= groupBaseName and groupBaseName ~= "" and not groupBaseName:find("^Skill ") then
+					label = rawName .. " (" .. groupBaseName .. ")"
+				end
+				local entryName = uniqueName(label)
+				local isDefault = (group.source == "Default Attack") or (rawName == "Bow Shot" or rawName == "Default Attack" or rawName == "Mace Strike" or rawName == "Spear Stab" or rawName == "Crossbow Shot" or rawName == "Quarterstaff Strike" or rawName == "Dagger Stab")
+				local entry = {
+					index = i,
+					activeSkillIdx = subIdx,
+					name = entryName,
+					rawName = rawName,
+					enabled = group.enabled ~= false,
+					fromItem = isFromItem,
+					isDefault = isDefault,
+					isFullDps = false,
+					includeInFullDPS = incFull,
+					supportCount = supportCount,
+				}
+				table.insert(list, entry)
+				if preferMain and preferMain ~= "" and (entryName == preferMain or (#displayList == 1 and groupBaseName == preferMain)) then
+					mainEntry = entry
+				end
+				if preferSec and preferSec ~= "" and (entryName == preferSec or (#displayList == 1 and groupBaseName == preferSec)) then
+					secEntry = entry
+				end
+			end
+		else
+			local entryName = uniqueName(groupBaseName)
+			local isDefault = (group.source == "Default Attack") or (groupBaseName == "Bow Shot" or groupBaseName == "Default Attack" or groupBaseName == "Mace Strike" or groupBaseName == "Spear Stab" or groupBaseName == "Crossbow Shot" or groupBaseName == "Quarterstaff Strike" or groupBaseName == "Dagger Stab")
+			local entry = {
+				index = i,
+				activeSkillIdx = 1,
+				name = entryName,
+				rawName = groupBaseName,
+				enabled = group.enabled ~= false,
+				fromItem = isFromItem,
+				isDefault = isDefault,
+				isFullDps = false,
+				includeInFullDPS = incFull,
+				supportCount = supportCount,
+			}
+			table.insert(list, entry)
+			if preferMain and preferMain ~= "" and entryName == preferMain then mainEntry = entry end
+			if preferSec and preferSec ~= "" and entryName == preferSec then secEntry = entry end
+		end
 	end
 
-	-- Always scan enabled skills so per-weapon-set fallbacks are populated for cross-set evaluation.
+	-- Scan all enabled skills (including sub-skills inside displaySkillList) and read Full DPS roll-up.
 	local ranked = {}
 	STATE.setBestSkillIdx = {}
+	STATE.setBestSkillEntry = {}
 	STATE.setBestBase = {}
-	local origMain = build.mainSocketGroup
+	STATE.fullDpsRefSkill = nil
+
+	local buildFullDps = (build.calcsTab and build.calcsTab.mainOutput and build.calcsTab.mainOutput.FullDPS) or 0
+	local buildFullDpsSkills = extractSkillDpsList(build.calcsTab and build.calcsTab.mainOutput)
 	local hasSet2 = hasEquippedWeaponSet(2)
-	local needScan = (not mainIdx or not secIdx or next(STATE.setBestSkillIdx) == nil)
-	if needScan then
-		for _, s in ipairs(list) do
-			if s.enabled and s.name ~= "" and not s.name:find("^Skill ") and s.name ~= "Thorns" then
-				build.mainSocketGroup = s.index
-				build.buildFlag = true
-				local ok = pcall(runCallback, "OnFrame")
-				local out = ok and build.calcsTab.mainOutput or nil
-				local dps = out and (out.CombinedDPS or 0) or 0
-				local ws = (ok and build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet) or 1
-				if dps > 0 then
-					table.insert(ranked, { index = s.index, name = s.name, dps = dps, isDefault = s.isDefault, supportCount = s.supportCount, weaponSet = ws, metrics = extractMetrics(out) })
-				end
+
+	for _, s in ipairs(list) do
+		if s.enabled and s.name ~= "" and not s.name:find("^Skill ") and s.rawName ~= "Thorns" then
+			selectSkillEntry(s)
+			build.buildFlag = true
+			local ok = pcall(runCallback, "OnFrame")
+			local out = ok and build.calcsTab.mainOutput or nil
+			local dps = out and (out.CombinedDPS or 0) or 0
+			local fDps = out and (out.FullDPS or 0) or 0
+			if fDps > buildFullDps then
+				buildFullDps = fDps
+				buildFullDpsSkills = extractSkillDpsList(out)
+			end
+			local ws = (ok and build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet) or 1
+			if dps > 0 then
+				table.insert(ranked, {
+					entry = s,
+					index = s.index,
+					activeSkillIdx = s.activeSkillIdx,
+					name = s.name,
+					dps = dps,
+					isDefault = s.isDefault,
+					includeInFullDPS = s.includeInFullDPS,
+					supportCount = s.supportCount,
+					weaponSet = ws,
+					metrics = extractMetrics(out, false),
+				})
 			end
 		end
-		table.sort(ranked, function(a, b)
-			if a.isDefault ~= b.isDefault then return not a.isDefault end
-			return a.dps > b.dps
-		end)
-		for _, r in ipairs(ranked) do
-			if not STATE.setBestSkillIdx[r.weaponSet] then
-				STATE.setBestSkillIdx[r.weaponSet] = r.index
-				STATE.setBestBase[r.weaponSet] = r.metrics
-			end
+	end
+
+	-- Restore original saved sub-skill indices on groups after scanning
+	for i, group in ipairs(build.skillsTab.socketGroupList) do
+		local subIdx = origSubByGroup[i] or 1
+		group.mainActiveSkill = subIdx
+		group.mainActiveSkillCalcs = subIdx
+	end
+
+	table.sort(ranked, function(a, b)
+		if a.isDefault ~= b.isDefault then return not a.isDefault end
+		return a.dps > b.dps
+	end)
+
+	for _, r in ipairs(ranked) do
+		if not STATE.setBestSkillEntry[r.weaponSet] then
+			STATE.setBestSkillIdx[r.weaponSet] = r.index
+			STATE.setBestSkillEntry[r.weaponSet] = r.entry
+			STATE.setBestBase[r.weaponSet] = r.metrics
 		end
-		if not mainIdx then
-			if origMain then
-				for _, r in ipairs(ranked) do
-					if r.index == origMain then
-						local isDedicatedBasic = r.isDefault and r.supportCount >= 3 and (not ranked[1] or ranked[1].isDefault or r.dps >= ranked[1].dps)
-						if not r.isDefault or isDedicatedBasic then
-							mainIdx = origMain
-						end
-						break
-					end
-				end
-			end
-			if not mainIdx and ranked[1] then mainIdx = ranked[1].index end
+		if not STATE.fullDpsRefSkill and r.includeInFullDPS then
+			STATE.fullDpsRefSkill = r.entry
 		end
-		local mainWs = 1
-		if mainIdx then
-			local matchedMain = false
+	end
+	if not STATE.fullDpsRefSkill and ranked[1] then
+		STATE.fullDpsRefSkill = ranked[1].entry
+	end
+
+	-- Prepend virtual Full DPS entry when PoB2 Full DPS is populated (> 0)
+	local fullDpsEntry = nil
+	if buildFullDps > 0 then
+		fullDpsEntry = {
+			index = 0,
+			activeSkillIdx = 1,
+			name = "Full DPS (PoB2)",
+			rawName = "Full DPS (PoB2)",
+			enabled = true,
+			fromItem = false,
+			isDefault = false,
+			isFullDps = true,
+			includeInFullDPS = true,
+			supportCount = 0,
+		}
+		table.insert(list, 1, fullDpsEntry)
+		if preferMain == "Full DPS (PoB2)" then mainEntry = fullDpsEntry end
+		if preferSec == "Full DPS (PoB2)" then secEntry = fullDpsEntry end
+	end
+
+	if not mainEntry then
+		local topSingle = ranked[1]
+		local topSingleDps = (topSingle and not topSingle.isDefault) and topSingle.dps or 0
+		if fullDpsEntry and (buildFullDps > topSingleDps * 1.02 or topSingleDps == 0) then
+			mainEntry = fullDpsEntry
+		end
+	end
+
+	if not mainEntry then
+		if origMain then
+			local origSub = origSubByGroup[origMain] or 1
 			for _, r in ipairs(ranked) do
-				if r.index == mainIdx then
-					mainWs = r.weaponSet
-					matchedMain = true
+				if r.index == origMain and r.activeSkillIdx == origSub then
+					local isDedicatedBasic = r.isDefault and r.supportCount >= 3 and (not ranked[1] or ranked[1].isDefault or r.dps >= ranked[1].dps)
+					if not r.isDefault or isDedicatedBasic then
+						mainEntry = r.entry
+					end
 					break
 				end
 			end
-			if not matchedMain then
-				build.mainSocketGroup = mainIdx
-				build.buildFlag = true
-				local ok = pcall(runCallback, "OnFrame")
-				mainWs = (ok and build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet) or 1
+		end
+		if not mainEntry and ranked[1] then mainEntry = ranked[1].entry end
+	end
+
+	if not mainEntry then
+		mainEntry = list[1] or { index = 1, activeSkillIdx = 1, name = "Skill 1", isFullDps = false }
+	end
+
+	local mainWs = 1
+	local refForWs = mainEntry.isFullDps and STATE.fullDpsRefSkill or mainEntry
+	if refForWs then
+		local matchedMain = false
+		for _, r in ipairs(ranked) do
+			if sameSkillEntry(r.entry, refForWs) then
+				mainWs = r.weaponSet
+				matchedMain = true
+				break
 			end
 		end
-		if not secIdx then
+		if not matchedMain then
+			selectSkillEntry(refForWs)
+			build.buildFlag = true
+			local ok = pcall(runCallback, "OnFrame")
+			mainWs = (ok and build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet) or 1
+		end
+	end
+
+	if not secEntry then
+		if mainEntry.isFullDps then
 			if hasSet2 then
 				for _, r in ipairs(ranked) do
-					if r.index ~= mainIdx and r.weaponSet ~= mainWs then
-						secIdx = r.index
+					if r.weaponSet ~= mainWs then
+						secEntry = r.entry
 						break
 					end
 				end
 			end
-			if not secIdx then
+			if not secEntry then
+				secEntry = STATE.fullDpsRefSkill or (ranked[1] and ranked[1].entry) or mainEntry
+			end
+		else
+			if hasSet2 then
 				for _, r in ipairs(ranked) do
-					if r.index ~= mainIdx then secIdx = r.index break end
+					if not sameSkillEntry(r.entry, mainEntry) and r.weaponSet ~= mainWs then
+						secEntry = r.entry
+						break
+					end
 				end
 			end
-			secIdx = secIdx or mainIdx
+			if not secEntry then
+				for _, r in ipairs(ranked) do
+					if not sameSkillEntry(r.entry, mainEntry) then
+						secEntry = r.entry
+						break
+					end
+				end
+			end
+			secEntry = secEntry or mainEntry
 		end
-		build.mainSocketGroup = origMain or mainIdx or 1
 	end
 
-	mainIdx = mainIdx or 1
-	secIdx = secIdx or mainIdx
-	return list, mainIdx, secIdx
+	selectSkillEntry(mainEntry)
+	return list, mainEntry, secEntry
 end
 
 -- PoB2 XML exports can duplicate item-granted skills as source="" groups without fromItem="true",
@@ -339,20 +623,21 @@ local function reloadRawBuild()
 end
 
 local function captureSnapshot(skillList)
-	build.mainSocketGroup = STATE.mainSkillIdx
+	selectSkillEntry(STATE.mainSkillEntry)
 	build.buildFlag = true
 	runCallback("OnFrame")
-	STATE.baseMain = extractMetrics(build.calcsTab.mainOutput)
+	STATE.baseMain = extractMetrics(build.calcsTab.mainOutput, STATE.mainIsFullDps)
+	local fullDpsSkills = extractSkillDpsList(build.calcsTab.mainOutput)
 	STATE.mainSkillWs = (build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet) or 1
 	STATE.archetype = detectArchetype()
 
-	build.mainSocketGroup = STATE.secSkillIdx
+	selectSkillEntry(STATE.secSkillEntry)
 	build.buildFlag = true
 	runCallback("OnFrame")
-	STATE.baseSec = extractMetrics(build.calcsTab.mainOutput)
+	STATE.baseSec = extractMetrics(build.calcsTab.mainOutput, STATE.secIsFullDps)
 	STATE.secSkillWs = (build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet) or 1
 
-	build.mainSocketGroup = STATE.mainSkillIdx
+	selectSkillEntry(STATE.mainSkillEntry)
 	build.buildFlag = true
 	runCallback("OnFrame")
 
@@ -495,11 +780,8 @@ local function captureSnapshot(skillList)
 		})
 	end
 
-	local mainName, secName = "", ""
-	for _, s in ipairs(skillList) do
-		if s.index == STATE.mainSkillIdx then mainName = s.name end
-		if s.index == STATE.secSkillIdx then secName = s.name end
-	end
+	local mainName = (STATE.mainSkillEntry and STATE.mainSkillEntry.name) or ""
+	local secName = (STATE.secSkillEntry and STATE.secSkillEntry.name) or ""
 	STATE.mainSkillName = mainName
 	STATE.secSkillName = secName
 
@@ -588,13 +870,20 @@ local function captureSnapshot(skillList)
 	local dedupSkills = {}
 	local seenItemSkills = {}
 	for _, sk in ipairs(skillList) do
+		local dto = {
+			index = sk.index,
+			name = sk.name,
+			enabled = sk.enabled,
+			fromItem = sk.fromItem,
+			isFullDps = sk.isFullDps == true,
+		}
 		if sk.fromItem then
 			if not seenItemSkills[sk.name] then
 				seenItemSkills[sk.name] = true
-				table.insert(dedupSkills, sk)
+				table.insert(dedupSkills, dto)
 			end
 		else
-			table.insert(dedupSkills, sk)
+			table.insert(dedupSkills, dto)
 		end
 	end
 
@@ -610,6 +899,8 @@ local function captureSnapshot(skillList)
 		archetype = STATE.archetype,
 		mainSkillName = mainName,
 		secondarySkillName = secName,
+		useFullDps = STATE.mainIsFullDps == true,
+		fullDpsSkills = fullDpsSkills,
 		skillGroups = dedupSkills,
 		main = STATE.baseMain,
 		secondary = STATE.baseSec,
@@ -629,9 +920,13 @@ function APP_LoadBuild(reqPath, outPath)
 	reloadRawBuild()
 	if req.league and req.league ~= "" then STATE.league = req.league end
 
-	local skillList, mainIdx, secIdx = getSkillListAndMatch(req.mainSkillName, req.secondarySkillName)
-	STATE.mainSkillIdx = mainIdx
-	STATE.secSkillIdx = secIdx
+	local skillList, mainEntry, secEntry = getSkillListAndMatch(req.mainSkillName, req.secondarySkillName)
+	STATE.mainSkillEntry = mainEntry
+	STATE.secSkillEntry = secEntry
+	STATE.mainIsFullDps = mainEntry.isFullDps == true
+	STATE.secIsFullDps = secEntry.isFullDps == true
+	STATE.mainSkillIdx = mainEntry.index > 0 and mainEntry.index or ((STATE.fullDpsRefSkill and STATE.fullDpsRefSkill.index) or 1)
+	STATE.secSkillIdx = secEntry.index > 0 and secEntry.index or STATE.mainSkillIdx
 	local snap = captureSnapshot(skillList)
 	writeFile(outPath, dkjson.encode(snap))
 end
@@ -760,9 +1055,12 @@ local function formatCraftSteps(steps)
 	return table.concat(parts, " + ")
 end
 
-local function computeEvalMetrics(om, os, slotName, ws, secBase, hasSec)
-	local secDps = os and (os.CombinedDPS or 0) or secBase.combinedDPS
-	local secDpsPct = os and pct(secDps, secBase.combinedDPS) or 0
+local function computeEvalMetrics(om, os, slotName, ws, secBase, hasSec, secIsFullDps)
+	local effSecFull = (secIsFullDps ~= nil) and secIsFullDps or STATE.secIsFullDps
+	local mainDpsVal = effectiveDps(om, STATE.mainIsFullDps)
+	local baseMainDpsVal = effectiveDps(STATE.baseMain, STATE.mainIsFullDps)
+	local secDps = os and effectiveDps(os, effSecFull) or effectiveDps(secBase, effSecFull)
+	local secDpsPct = os and pct(secDps, effectiveDps(secBase, effSecFull)) or 0
 	local useSecStats = (ws ~= nil and STATE.mainSkillWs ~= ws and hasSec and os ~= nil)
 	local statOut = useSecStats and os or om
 	local statBase = useSecStats and secBase or STATE.baseMain
@@ -779,8 +1077,8 @@ local function computeEvalMetrics(om, os, slotName, ws, secBase, hasSec)
 		usable = usable,
 		reqIssue = not usable and string.format("Str %d/%d Dex %d/%d Int %d/%d",
 			statOut.Str or 0, statOut.ReqStr or 0, statOut.Dex or 0, statOut.ReqDex or 0, statOut.Int or 0, statOut.ReqInt or 0) or nil,
-		mainDps = om.CombinedDPS or 0,
-		mainDpsPct = pct(om.CombinedDPS or 0, STATE.baseMain.combinedDPS),
+		mainDps = mainDpsVal,
+		mainDpsPct = pct(mainDpsVal, baseMainDpsVal),
 		secDps = secDps,
 		secDpsPct = secDpsPct,
 		hitDps = statOut.TotalDPS or 0,
@@ -840,16 +1138,18 @@ function APP_EvaluateSlot(reqPath, outPath)
 	local vaalPriceEx = tonumber(curPrices.vaal) or 6.0
 
 	local ws = slotWeaponSet(slotName)
-	local secIdx = STATE.secSkillIdx
+	local secEntry = STATE.secSkillEntry
+	local secIsFullDps = STATE.secIsFullDps
 	local secBase = STATE.baseSec
 	local secWs = STATE.secSkillWs
-	if ws ~= nil and STATE.mainSkillWs ~= ws and secWs ~= ws and STATE.setBestSkillIdx[ws] then
-		secIdx = STATE.setBestSkillIdx[ws]
+	if ws ~= nil and STATE.mainSkillWs ~= ws and secWs ~= ws and STATE.setBestSkillEntry[ws] then
+		secEntry = STATE.setBestSkillEntry[ws]
+		secIsFullDps = secEntry.isFullDps == true
 		secBase = STATE.setBestBase[ws] or STATE.baseSec
 		secWs = ws
 	end
 
-	build.mainSocketGroup = STATE.mainSkillIdx
+	selectSkillEntry(STATE.mainSkillEntry)
 	build.buildFlag = true
 	runCallback("OnFrame")
 	local calcMain = build.calcsTab:GetMiscCalculator()
@@ -860,26 +1160,26 @@ function APP_EvaluateSlot(reqPath, outPath)
 			return new("Item"):Item(cand.itemString)
 		end)
 		if ok and itemObj and itemObj.base then
-			local outMain = calcMain({ repSlotName = slotName, repItem = itemObj })
+			local outMain = calcMain({ repSlotName = slotName, repItem = itemObj }, STATE.mainIsFullDps)
 			table.insert(parsed, { cand = cand, itemObj = itemObj, outMain = outMain })
 		end
 	end
 
 	local calcSec = nil
 	local outSecList = {}
-	if secIdx ~= STATE.mainSkillIdx then
-		build.mainSocketGroup = secIdx
+	if not sameSkillEntry(secEntry, STATE.mainSkillEntry) then
+		selectSkillEntry(secEntry)
 		build.buildFlag = true
 		runCallback("OnFrame")
 		calcSec = build.calcsTab:GetMiscCalculator()
 		for i, p in ipairs(parsed) do
-			outSecList[i] = calcSec({ repSlotName = slotName, repItem = p.itemObj })
+			outSecList[i] = calcSec({ repSlotName = slotName, repItem = p.itemObj }, secIsFullDps)
 		end
 	end
 
-	-- Re-acquire calcMain if we switched mainSocketGroup to secIdx for crafting probes
+	-- Re-acquire calcMain if we switched mainSocketGroup to secEntry for crafting probes
 	if calcSec ~= nil then
-		build.mainSocketGroup = STATE.mainSkillIdx
+		selectSkillEntry(STATE.mainSkillEntry)
 		build.buildFlag = true
 		runCallback("OnFrame")
 		calcMain = build.calcsTab:GetMiscCalculator()
@@ -904,14 +1204,14 @@ function APP_EvaluateSlot(reqPath, outPath)
 		if sampleEntry then
 			local sObj = sampleEntry.itemObj
 			local baseType, specificType = sObj:GetSocketedAugmentTypes()
-			local baseM = computeEvalMetrics(sampleEntry.outMain, outSecList[1] or sampleEntry.outMain, slotName, ws, secBase, calcSec ~= nil)
+			local baseM = computeEvalMetrics(sampleEntry.outMain, outSecList[1] or sampleEntry.outMain, slotName, ws, secBase, calcSec ~= nil, secIsFullDps)
 			local hasAttrDeficit = (baseM.usable == false)
 
 			-- Build clean baseline clone with 1 empty socket for fair incremental delta probing
 			local probeBase = buildCraftedItem(sampleEntry.cand.itemString, sObj.quality or 0, sObj.quality or 0, 1, { "None" })
 			if probeBase then
-				local pBaseOut = calcMain({ repSlotName = slotName, repItem = probeBase })
-				local pBaseM = computeEvalMetrics(pBaseOut, nil, slotName, ws, secBase, false)
+				local pBaseOut = calcMain({ repSlotName = slotName, repItem = probeBase }, STATE.mainIsFullDps)
+				local pBaseM = computeEvalMetrics(pBaseOut, nil, slotName, ws, secBase, false, secIsFullDps)
 				local pBaseScore = scoreCraftMetrics(pBaseM, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus)
 				local pBaseDefBonus = defenseFocusBonus(pBaseM, preset, defenseFocus)
 				local probed = {}
@@ -927,8 +1227,8 @@ function APP_EvaluateSlot(reqPath, outPath)
 							if typeOk and lvOk then
 								local pObj = buildCraftedItem(sampleEntry.cand.itemString, sObj.quality or 0, sObj.quality or 0, 1, { aug.name })
 								if pObj then
-									local om = calcMain({ repSlotName = slotName, repItem = pObj })
-									local m = computeEvalMetrics(om, nil, slotName, ws, secBase, false)
+									local om = calcMain({ repSlotName = slotName, repItem = pObj }, STATE.mainIsFullDps)
+									local m = computeEvalMetrics(om, nil, slotName, ws, secBase, false, secIsFullDps)
 									local sc = scoreCraftMetrics(m, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus) - pBaseScore
 									local dDps = m.mainDpsPct - pBaseM.mainDpsPct
 									local dDef = (m.ehpPct - pBaseM.ehpPct) + (m.totalEleResDiff - pBaseM.totalEleResDiff) + (defenseFocusBonus(m, preset, defenseFocus) - pBaseDefBonus)
@@ -988,8 +1288,8 @@ function APP_EvaluateSlot(reqPath, outPath)
 		local itemObj = p.itemObj
 		local omBase = p.outMain
 		local osBase = outSecList[i] or omBase
-		local baseM = computeEvalMetrics(omBase, osBase, slotName, ws, secBase, calcSec ~= nil)
-		local baseFastM = computeEvalMetrics(omBase, nil, slotName, ws, secBase, false)
+		local baseM = computeEvalMetrics(omBase, osBase, slotName, ws, secBase, calcSec ~= nil, secIsFullDps)
+		local baseFastM = computeEvalMetrics(omBase, nil, slotName, ws, secBase, false, secIsFullDps)
 		local baseFastScore = scoreCraftMetrics(baseFastM, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus)
 
 		local bestDetScore = baseFastScore
@@ -1060,9 +1360,9 @@ function APP_EvaluateSlot(reqPath, outPath)
 			local function evalPlan(targetQ, targetSockets, runeList, steps, craftCostEx, isRng)
 				local cObj = buildCraftedItem(c.itemString, targetQ, curQuality, targetSockets, runeList)
 				if not cObj then return end
-				local om = calcMain({ repSlotName = slotName, repItem = cObj })
+				local om = calcMain({ repSlotName = slotName, repItem = cObj }, STATE.mainIsFullDps)
 				local os = isSet2Slot and nil or om
-				local m = computeEvalMetrics(om, os, slotName, ws, secBase, false)
+				local m = computeEvalMetrics(om, os, slotName, ws, secBase, false, secIsFullDps)
 				local sc = scoreCraftMetrics(m, slotName, preset, categoryLabel, allowAttrRespec, defenseFocus)
 				local plan = {
 					cObj = cObj,
@@ -1175,13 +1475,13 @@ function APP_EvaluateSlot(reqPath, outPath)
 		end
 
 		if chosenPlan and calcSec ~= nil then
-			build.mainSocketGroup = secIdx
+			selectSkillEntry(secEntry)
 			build.buildFlag = true
 			runCallback("OnFrame")
 			local freshCalcSec = build.calcsTab:GetMiscCalculator()
-			local osFinal = freshCalcSec({ repSlotName = slotName, repItem = chosenPlan.cObj })
-			chosenPlan.metrics = computeEvalMetrics(chosenPlan.om, osFinal, slotName, ws, secBase, true)
-			build.mainSocketGroup = STATE.mainSkillIdx
+			local osFinal = freshCalcSec({ repSlotName = slotName, repItem = chosenPlan.cObj }, secIsFullDps)
+			chosenPlan.metrics = computeEvalMetrics(chosenPlan.om, osFinal, slotName, ws, secBase, true, secIsFullDps)
+			selectSkillEntry(STATE.mainSkillEntry)
 			build.buildFlag = true
 			runCallback("OnFrame")
 			calcMain = build.calcsTab:GetMiscCalculator()
@@ -1267,15 +1567,19 @@ function APP_SimulateCombos(reqPath, outPath)
 			end
 		end
 
-		build.mainSocketGroup = STATE.mainSkillIdx
+		-- Run one frame after equipping combo items so socketGroupList / displaySkillList reflect any changed item-granted skills.
 		build.buildFlag = true
 		runCallback("OnFrame")
-		local oMain = extractMetrics(build.calcsTab.mainOutput)
 
-		build.mainSocketGroup = STATE.secSkillIdx
+		selectSkillEntry(STATE.mainSkillEntry)
 		build.buildFlag = true
 		runCallback("OnFrame")
-		local oSec = extractMetrics(build.calcsTab.mainOutput)
+		local oMain = extractMetrics(build.calcsTab.mainOutput, STATE.mainIsFullDps)
+
+		selectSkillEntry(STATE.secSkillEntry)
+		build.buildFlag = true
+		runCallback("OnFrame")
+		local oSec = extractMetrics(build.calcsTab.mainOutput, STATE.secIsFullDps)
 
 		local usable = isCompatibleWithBase(oMain, STATE.baseMain) and isCompatibleWithBase(oSec, STATE.baseSec)
 		local useSecDef = allSet2 and STATE.mainSkillWs == 1 and STATE.secSkillWs == 2
@@ -1287,8 +1591,8 @@ function APP_SimulateCombos(reqPath, outPath)
 			usable = usable,
 			main = oMain,
 			secondary = oSec,
-			mainDpsPct = pct(oMain.combinedDPS, STATE.baseMain.combinedDPS),
-			secDpsPct = pct(oSec.combinedDPS, STATE.baseSec.combinedDPS),
+			mainDpsPct = pct(effectiveDps(oMain, STATE.mainIsFullDps), effectiveDps(STATE.baseMain, STATE.mainIsFullDps)),
+			secDpsPct = pct(effectiveDps(oSec, STATE.secIsFullDps), effectiveDps(STATE.baseSec, STATE.secIsFullDps)),
 			ehpPct = pct(defOut.totalEHP, defBase.totalEHP),
 			lifeDiff = defOut.life - defBase.life,
 			lifePct = pct(defOut.life, defBase.life),

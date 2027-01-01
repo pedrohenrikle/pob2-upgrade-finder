@@ -189,6 +189,20 @@
     return Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   }
 
+  function fmtCompactDps(v) {
+    const n = Number(v || 0);
+    if (n >= 1000000) return `${(n / 1000000).toFixed(2).replace(".", ",")}M`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1).replace(".", ",")}k`;
+    return Math.round(n).toLocaleString("pt-BR");
+  }
+
+  function getEffectiveDps(metrics, useFullDps) {
+    if (!metrics) return 0;
+    return useFullDps
+      ? Number(metrics.fullDPS || metrics.effectiveDPS || 0)
+      : Number(metrics.combinedDPS || metrics.effectiveDPS || 0);
+  }
+
   function fmtGold(v) {
     const n = Math.round(Number(v || 0));
     return `${n.toLocaleString("pt-BR")} ouro`;
@@ -861,12 +875,17 @@
     if (isNewBuild || !$("enemyLevelInput").value.trim()) $("enemyLevelInput").value = b.enemyLevel || b.level || 33;
 
     const groups = b.skillGroups || [];
-    const gemSkills = groups.filter(g => !g.fromItem);
+    const fullDpsGroups = groups.filter(g => g.isFullDps);
+    const gemSkills = groups.filter(g => !g.fromItem && !g.isFullDps);
     const itemSkills = groups.filter(g => g.fromItem);
-    let opts;
-    if (itemSkills.length > 0) {
-      opts = `<optgroup label="Skills equipadas">${gemSkills.map(g => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join("")}</optgroup>`
-        + `<optgroup label="Skills vindas de itens">${itemSkills.map(g => `<option value="${esc(g.name)}">${esc(g.name)} (item)</option>`).join("")}</optgroup>`;
+    let opts = "";
+    if (fullDpsGroups.length > 0 || itemSkills.length > 0) {
+      if (fullDpsGroups.length > 0)
+        opts += `<optgroup label="Full DPS">${fullDpsGroups.map(g => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join("")}</optgroup>`;
+      if (gemSkills.length > 0)
+        opts += `<optgroup label="Skills equipadas">${gemSkills.map(g => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join("")}</optgroup>`;
+      if (itemSkills.length > 0)
+        opts += `<optgroup label="Skills vindas de itens">${itemSkills.map(g => `<option value="${esc(g.name)}">${esc(g.name)} (item)</option>`).join("")}</optgroup>`;
     } else {
       opts = groups.map(g => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join("");
     }
@@ -877,6 +896,14 @@
 
     const m = b.main;
     const s = b.secondary;
+    const mainIsFull = Boolean(b.useFullDps);
+    const secIsFull = b.secondarySkillName === "Full DPS (PoB2)";
+    const mainDpsVal = getEffectiveDps(m, mainIsFull);
+    const secDpsVal = getEffectiveDps(s, secIsFull);
+    const fullSkills = b.fullDpsSkills || [];
+    const mainDpsSub = (mainIsFull && fullSkills.length > 0)
+      ? fullSkills.slice(0, 3).map(sk => `${esc(sk.name)} ${fmtCompactDps(sk.dps)}`).join(" + ")
+      : `${tip("Hit", "Chance de Acerto")} ${Math.round(m.hitChance)}% · ${m.speed.toFixed(2)}/s · Crit ${Number(m.critChance || 0).toFixed(2)}%`;
     const strCls = m.reqStr > m.str ? "attr-bad" : "";
     const dexCls = m.reqDex > m.dex ? "attr-bad" : "";
     const intCls = m.reqInt > m.int ? "attr-bad" : "";
@@ -884,12 +911,12 @@
     $("baselineStats").innerHTML = `
       <div class="stat-item">
         <div class="stat-label">${esc(b.mainSkillName || "Skill Principal")}</div>
-        <div class="stat-val">${fmtDps(m.combinedDPS)} ${tip("DPS", "Dano por Segundo combinado (igual ao PoB2)")}</div>
-        <div class="stat-sub">${tip("Hit", "Chance de Acerto")} ${Math.round(m.hitChance)}% · ${m.speed.toFixed(2)}/s · Crit ${Number(m.critChance || 0).toFixed(2)}%</div>
+        <div class="stat-val">${fmtDps(mainDpsVal)} ${tip("DPS", mainIsFull ? "Full DPS combinado de todas as skills marcadas no PoB2" : "Dano por Segundo combinado (igual ao PoB2)")}</div>
+        <div class="stat-sub">${mainDpsSub}</div>
       </div>
       <div class="stat-item">
         <div class="stat-label">${esc(b.secondarySkillName || "") || `Skill ${tip("Sec.", "Habilidade Secundária")}`}</div>
-        <div class="stat-val">${fmtDps(s.combinedDPS)} ${tip("DPS", "Dano por Segundo combinado (igual ao PoB2)")}</div>
+        <div class="stat-val">${fmtDps(secDpsVal)} ${tip("DPS", secIsFull ? "Full DPS combinado de todas as skills marcadas no PoB2" : "Dano por Segundo combinado (igual ao PoB2)")}</div>
         <div class="stat-sub">Inimigo ${tip("Lv", "Nível do inimigo usado pelo PoB2")} ${b.enemyLevel}</div>
       </div>
       <div class="stat-item">
@@ -927,12 +954,17 @@
     const dotDetail = ailments.length ? ` (${ailments.join(", ")})` : "";
     const bossTxt = cc.enemyIsBoss && cc.enemyIsBoss !== "None" ? ` · Boss: ${cc.enemyIsBoss}` : "";
 
+    const fullBreakdownHtml = fullSkills.length > 0
+      ? fullSkills.map(sk => `<div class="calc-kv"><span>Full DPS · ${esc(sk.name)}</span><strong>${fmtDps(sk.dps)}</strong></div>`).join("")
+      : "";
+
     $("calcBreakdownBody").innerHTML = `
       <div class="calc-grid">
+        ${fullBreakdownHtml}
+        ${(m.fullDPS || 0) > 0.05 ? `<div class="calc-kv"><span>Full DPS</span><strong>${fmtDps(m.fullDPS)}</strong></div>` : ""}
         <div class="calc-kv"><span>Hit DPS</span><strong>${fmtDps(m.totalDPS)}</strong></div>
         <div class="calc-kv"><span>DoT / Ailments</span><strong>${fmtDps(m.totalDotDPS)}${esc(dotDetail)}</strong></div>
         <div class="calc-kv"><span>Combined DPS</span><strong>${fmtDps(m.combinedDPS)}</strong></div>
-        ${(m.fullDPS || 0) > 0.05 ? `<div class="calc-kv"><span>Full DPS</span><strong>${fmtDps(m.fullDPS)}</strong></div>` : ""}
         <div class="calc-kv"><span>Dano médio</span><strong>${fmtDps(m.averageDamage)}</strong></div>
         <div class="calc-kv"><span>Taxa (ataque/conj.)</span><strong>${Number(m.speed || 0).toFixed(2)}/s</strong></div>
         <div class="calc-kv"><span>Chance de acerto</span><strong>${Math.round(m.hitChance)}%</strong></div>
@@ -1011,6 +1043,12 @@
           ? ` · Craft: <span class="gold-text">${esc(c.craftBreakdown)}</span>${c.craftCostNormalized > 0 ? ` (≈ ${fmtNum(c.craftCostNormalized)} ${esc(c.budgetCurrencyLabel || curLabel)})` : ""}`
           : "";
         const rngBadge = c.hasRngCraft ? ` · ${tip("Vaal (RNG)", "Este combo inclui tentativa de +1 socket com Vaal Orb (custo de 1 tentativa).")}` : "";
+        const mainIsFull = Boolean(state.build?.useFullDps);
+        const secIsFull = state.build?.secondarySkillName === "Full DPS (PoB2)";
+        const mainBaseVal = getEffectiveDps(state.build?.main, mainIsFull);
+        const mainNewVal = getEffectiveDps(c.main, mainIsFull);
+        const secBaseVal = getEffectiveDps(state.build?.secondary, secIsFull);
+        const secNewVal = getEffectiveDps(c.secondary, secIsFull);
         const mainTip = buildDpsTooltip(state.build?.main, c.main.totalDPS, c.main.totalDotDPS, c.main.averageDamage, c.main.speed, c.main.hitChance, c.main.critChance, c.main.critMultiplier);
         const secTip = buildDpsTooltip(state.build?.secondary, c.secondary.totalDPS, c.secondary.totalDotDPS, c.secondary.averageDamage, c.secondary.speed, c.secondary.hitChance, c.secondary.critChance, c.secondary.critMultiplier);
         return `
@@ -1021,8 +1059,8 @@
             </div>
             ${(c.costBreakdown || c.craftBreakdown || c.totalGoldFee > 0) ? `<div class="combo-cost-sub">Itens: ${esc(c.costBreakdown || "—")}${craftPart}${goldPart}</div>` : ""}
             <div class="combo-metrics">
-              <div class="combo-metric">${esc(state.build?.mainSkillName || "Principal")} ${tip("DPS", mainTip)}: <strong>${fmtDps(state.build?.main?.combinedDPS)} → ${fmtDps(c.main.combinedDPS)}</strong> (${fmtPct(c.mainDpsPct)})</div>
-              <div class="combo-metric">${tip("Sec.", secTip)}: <strong>${fmtDps(state.build?.secondary?.combinedDPS)} → ${fmtDps(c.secondary.combinedDPS)}</strong> (${fmtPct(c.secDpsPct)})</div>
+              <div class="combo-metric">${esc(state.build?.mainSkillName || "Principal")} ${tip("DPS", mainTip)}: <strong>${fmtDps(mainBaseVal)} → ${fmtDps(mainNewVal)}</strong> (${fmtPct(c.mainDpsPct)})</div>
+              <div class="combo-metric">${tip("Sec.", secTip)}: <strong>${fmtDps(secBaseVal)} → ${fmtDps(secNewVal)}</strong> (${fmtPct(c.secDpsPct)})</div>
               <div class="combo-metric">${tip("EHP", "Vida Efetiva considerando defesas e resistências")}: <strong>${Math.round(c.main.totalEHP).toLocaleString("pt-BR")}</strong> (${fmtPct(c.ehpPct)})</div>
               <div class="combo-metric">Life: <strong>${Math.round(c.main.life)}</strong> (${fmtDiff(c.lifeDiff)} / ${fmtPct(c.lifePct)})${res.defenseFocus ? ` · ${esc(formatComboDefenseLine(c.main, res.defenseFocus))}` : ""}</div>
               <div class="combo-metric combo-metric-full">

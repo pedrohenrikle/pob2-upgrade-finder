@@ -17,6 +17,16 @@ public class SkillGroupSummary
     public string Name { get; set; } = "";
     public bool Enabled { get; set; }
     public bool FromItem { get; set; }
+    public bool IsFullDps { get; set; }
+}
+
+public class FullDpsSkillSummary
+{
+    public string Name { get; set; } = "";
+    public double Dps { get; set; }
+    public int Count { get; set; } = 1;
+    public string SkillPart { get; set; } = "";
+    public string Source { get; set; } = "";
 }
 
 public class BuildMetrics
@@ -35,6 +45,8 @@ public class BuildMetrics
     public double ImpaleDPS { get; set; }
     public double CullingDPS { get; set; }
     public double FullDPS { get; set; }
+    public double FullDotDPS { get; set; }
+    public double EffectiveDPS { get; set; }
     public double HitChance { get; set; }
     public double Speed { get; set; }
     public double TotalEHP { get; set; }
@@ -118,6 +130,8 @@ public class BuildSnapshot
     public string Archetype { get; set; } = "attack";
     public string MainSkillName { get; set; } = "";
     public string SecondarySkillName { get; set; } = "";
+    public bool UseFullDps { get; set; }
+    public List<FullDpsSkillSummary> FullDpsSkills { get; set; } = [];
     public List<SkillGroupSummary> SkillGroups { get; set; } = [];
     public BuildMetrics Main { get; set; } = new();
     public BuildMetrics Secondary { get; set; } = new();
