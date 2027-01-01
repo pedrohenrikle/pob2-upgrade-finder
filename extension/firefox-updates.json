@@ -1,0 +1,12 @@
+{
+  "addons": {
+    "pob2-upgrade-finder@pedrohenrikle.github.io": {
+      "updates": [
+        {
+          "version": "1.0.0",
+          "update_link": "https://github.com/pedrohenrikle/pob2-upgrade-finder/releases/latest/download/pob2-companion-firefox.xpi"
+        }
+      ]
+    }
+  }
+}
